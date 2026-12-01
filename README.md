@@ -50,10 +50,19 @@ npm run test:e2e   # Playwright: the whole loop on iPhone 13 and desktop, agains
 
 ### Rendering and performance
 
-- three.js with no framework.
-- Flat-shaded vertex-coloured terrain, and one draw call per vegetation type (instanced).
-- One shadow-casting sun. Clouds are invisible and cast only shadows.
-- The sky is a CSS gradient behind a transparent canvas.
+- three.js with no framework. Terrain is flat-shaded and vertex-coloured, and each vegetation type is one instanced draw call.
+- One shadow-casting sun. Clouds are invisible and cast only shadows. The sky is a CSS gradient behind a transparent canvas.
 - Pixel ratio is capped at 1.6 on phones and 2 on desktop. The shadow map is 1536 on phones.
 - The cutaway is resolution-independent: lithology patterns are drawn in a shader and the lines are screen-space `Line2`.
-- About 60 draw calls and about 180k triangles per frame, shadow pass included.
+- While the camera is deep in the section, the surface can't be seen, so the shadow map stops redrawing. The lateral then renders about 41 draw calls and 103k triangles, against 69 and 164k with shadows.
+- The HUD never forces a layout mid-frame:
+  - text is written only when it changes;
+  - element sizes and the canvas size are cached on resize;
+  - gauge bars move by `transform`;
+  - the gamma and plan-view canvases redraw only when the bit moves visibly.
+- Measured with the iPhone 13 profile (Chromium, CPU-side counters):
+
+  | Scene | JS per frame | Style recalcs per frame |
+  |---|---|---|
+  | Explore | 0.75 ms | 1.0 |
+  | Drilling | 2.2–2.5 ms | — |

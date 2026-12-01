@@ -46,6 +46,8 @@ test("drilling controls answer touch and keys", async ({ page }) => {
   await page.getByRole("button", { name: /Plan a well here/ }).click();
   await page.getByRole("button", { name: /Rig up and spud/ }).click();
   await page.getByRole("button", { name: /Make hole/ }).click({ timeout: 120_000 });
+  // Freeze the well so the rock can't answer back (a washout resets the mud) mid-assertion.
+  await page.evaluate(() => { window.__fh.game.speed = 0; });
   const wob = page.locator(".lever").first();
   const track = wob.locator(".lever-track");
   const box = (await track.boundingBox())!;

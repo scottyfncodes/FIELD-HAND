@@ -9,7 +9,7 @@ import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { OFFSETS, PADS, LEASE_HALF_FT, SETBACK_FT, faultSide, ground, prognosedQuality, prognosedThickness, type Knowledge } from "../sim/geology";
 import { PLAN_RADIUS, type Drill, type Plan } from "../sim/drill";
-import { buildTerrain, plaque, type Terrain } from "./terrain";
+import { BLOCK_BOTTOM, buildTerrain, plaque, type Terrain } from "./terrain";
 import { clouds, fence, hawk, herd, plugMarker, powerLine, scatterVegetation, stakes, windmill, type Clouds, type Herd, type Scatter, type Windmill } from "./props";
 import { Battery, Pumpjack, Rig } from "./machines";
 import { BATTERY_AT, BATTERY_ROUTE, COUNTY_Z, GATE_X, PAD_ROUTES, Road, densify, type Route } from "./roads";
@@ -80,6 +80,12 @@ export class World {
   private shakeAmt = 0;
   /** Screen pixels the HUD covers at the top and bottom, so the section frames the open middle. */
   insets = { top: 0, bottom: 0 };
+  private scratch = new THREE.Vector3();
+  private scratch2 = new THREE.Vector3();
+  private viewW = innerWidth;
+  private viewH = innerHeight;
+  /** True while the camera looks only at rock: the surface (and its shadows) cannot be seen. */
+  private underground = false;
   /** The same for the surface views: the top bar and the bottom sheet. */
   frame = { top: 0, bottom: 0 };
   private offsetY = 0;
@@ -392,7 +398,7 @@ export class World {
    * camera's tilt) fits in the part of the screen the HUD leaves open, at any aspect ratio.
    */
   fitDistance(w: number, h: number): number {
-    const H = this.renderer.domElement.clientHeight || innerHeight;
+    const H = this.viewH;
     const open = Math.max(0.3, (H - this.frame.top - this.frame.bottom) / H);
     const tanV = Math.tan(((this.camera.fov * Math.PI) / 180) / 2);
     return Math.max(w / (tanV * this.camera.aspect), h / (tanV * open));
@@ -656,6 +662,7 @@ export class World {
       this.cutPlane.copy(cut.plane);
     }, () => {
       this.cutPlane.set(new THREE.Vector3(0, 1, 0), 1e6);
+      this.setUnderground(false);
       this.scene.remove(cut.group);
       cut.dispose();
       this.cutaway = null;
@@ -671,7 +678,7 @@ export class World {
     if (!cut) return;
     cut.update(d, dt);
     // The window we want to see must fit in the part of the screen the HUD leaves open.
-    const H = this.renderer.domElement.clientHeight || innerHeight;
+    const H = this.viewH;
     const open = Math.max(0.3, (H - this.insets.top - this.insets.bottom) / H);
     const want = surface ? 30 : phase === "vertical" ? 22 : phase === "curve" ? 8.5 : 4.2;
     const viewH = want / open;
@@ -707,8 +714,18 @@ export class World {
       this.camera.position.y += (Math.random() - 0.5) * s;
     }
     this.camera.lookAt(this.controls.target);
-    cut.setZoom(sv.viewH, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
-    this.dust.setScale(this.renderer.domElement.clientHeight * 0.9);
+    cut.setZoom(sv.viewH, this.viewW, this.viewH);
+    // Deep in the section the whole view is below the diorama's base: the sun's shadow map can't be
+    // seen, so stop redrawing it (it is drawn fresh the moment the view comes back up).
+    this.setUnderground(!surface && sv.target.y + sv.viewH * 0.75 < BLOCK_BOTTOM - 1);
+    this.dust.setScale(this.viewH * 0.9);
+  }
+
+  private setUnderground(u: boolean): void {
+    if (u === this.underground) return;
+    this.underground = u;
+    this.renderer.shadowMap.autoUpdate = !u;
+    if (!u) this.renderer.shadowMap.needsUpdate = true;
   }
 
   setShake(s: number): void {
@@ -721,15 +738,15 @@ export class World {
 
   /** Screen position of a world point (for HTML labels), or null if behind the camera. */
   project(v: THREE.Vector3): { x: number; y: number } | null {
-    const p = v.clone().project(this.camera);
+    const p = this.scratch.copy(v).project(this.camera);
     if (p.z > 1) return null;
-    const r = this.renderer.domElement.getBoundingClientRect();
-    return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height };
+    // The canvas fills the window; its size is cached on resize so labels never force a layout.
+    return { x: ((p.x + 1) / 2) * this.viewW, y: ((1 - p.y) / 2) * this.viewH };
   }
 
   sectionToScreen(h: number, y: number): { x: number; y: number } | null {
     if (!this.cutaway) return null;
-    return this.project(new THREE.Vector3(h, y, 0).applyMatrix4(this.cutaway.group.matrixWorld));
+    return this.project(this.scratch2.set(h, y, 0).applyMatrix4(this.cutaway.group.matrixWorld));
   }
 
   get section(): Cutaway | null {
@@ -745,6 +762,8 @@ export class World {
   resize(): void {
     const c = this.renderer.domElement;
     const w = c.clientWidth || innerWidth, h = c.clientHeight || innerHeight;
+    this.viewW = w;
+    this.viewH = h;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // Keep the whole lease in frame on a tall phone.
@@ -790,8 +809,7 @@ export class World {
     // Shift the picture up past the bottom sheet (the section frames itself instead).
     const want = this.cutaway ? 0 : (this.frame.bottom - this.frame.top) / 2;
     this.offsetY += (want - this.offsetY) * Math.min(1, dt * 4);
-    const c = this.renderer.domElement;
-    const w = c.clientWidth || innerWidth, h = c.clientHeight || innerHeight;
+    const w = this.viewW, h = this.viewH;
     if (Math.abs(this.offsetY) > 0.5) this.camera.setViewOffset(w, h, 0, this.offsetY, w, h);
     else this.camera.clearViewOffset();
     // Haze scales with the view so a far phone camera doesn't drown the lease.

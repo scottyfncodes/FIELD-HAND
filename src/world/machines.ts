@@ -4,6 +4,9 @@ import { Baker, FLAT, FLAT_METAL, clamp01, easeInOut } from "./kit";
 import { PALETTE } from "./coords";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+/** Scratch vectors for per-frame animation, so a field of pumpjacks makes no garbage. */
+const S = { tail: new THREE.Vector3(), pin: new THREE.Vector3(), d: new THREE.Vector3(), head: new THREE.Vector3() };
 
 // ── Drilling rig
 
@@ -222,16 +225,16 @@ export class Pumpjack {
     const tilt = 0.24 * Math.sin(this.angle);
     this.beam.rotation.z = tilt;
     // The beam's tail and the crank pin, joined by the pitman arms.
-    const tail = new THREE.Vector3(-0.72, -0.02, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), tilt).add(this.beam.position);
-    const pin = new THREE.Vector3(Math.cos(-this.angle) * 0.36, Math.sin(-this.angle) * 0.36, 0).add(this.crank.position);
+    const tail = S.tail.set(-0.72, -0.02, 0).applyAxisAngle(Z_AXIS, tilt).add(this.beam.position);
+    const pin = S.pin.set(Math.cos(-this.angle) * 0.36, Math.sin(-this.angle) * 0.36, 0).add(this.crank.position);
+    const d = S.d.copy(tail).sub(pin);
     for (const m of this.pitman) {
       m.position.x = pin.x;
       m.position.y = pin.y;
-      const d = tail.clone().sub(pin);
       m.scale.y = d.length();
       m.rotation.z = Math.atan2(-d.x, d.y);
     }
-    const head = new THREE.Vector3(1.3, -0.2, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), tilt).add(this.beam.position);
+    const head = S.head.set(1.3, -0.2, 0).applyAxisAngle(Z_AXIS, tilt).add(this.beam.position);
     this.rod.position.set(1.18 + 0.12, head.y, 0);
     this.rod.scale.y = Math.max(0.1, head.y - 0.35);
   }
