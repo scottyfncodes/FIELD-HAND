@@ -74,6 +74,9 @@ export class Game {
   private titleEl!: HTMLElement;
   private ffwd: { left: number; total: number; done: () => void } | null = null;
   private drillIntro = true;
+  private frameT = 1;
+  private topBottom = 0;
+  private labelPos = new THREE.Vector3();
   /** For automated checks: let the autodriller take the chair, and run time faster. */
   autopilot = false;
   speed = 1;
@@ -714,11 +717,18 @@ export class Game {
       c.autoRotate = true;
       c.autoRotateSpeed = 0.35;
     } else this.world.controls.autoRotate = false;
-    const sheetOn = this.sheet.classList.contains("show");
-    this.world.frame = {
-      top: this.mode === "title" ? 0 : this.top.getBoundingClientRect().bottom,
-      bottom: sheetOn ? Math.max(0, innerHeight - this.sheet.getBoundingClientRect().top) * (innerWidth < 700 ? 1 : 0) : 0,
-    };
+    // The chrome's edges are measured a few times a second (enough to follow the sheet's 0.35 s
+    // slide), not every frame: each read after a DOM write forces a layout.
+    this.frameT += dt;
+    if (this.frameT > 0.2) {
+      this.frameT = 0;
+      const sheetOn = this.sheet.classList.contains("show");
+      this.topBottom = this.top.getBoundingClientRect().bottom;
+      this.world.frame = {
+        top: this.mode === "title" ? 0 : this.topBottom,
+        bottom: sheetOn ? Math.max(0, innerHeight - this.sheet.getBoundingClientRect().top) * (innerWidth < 700 ? 1 : 0) : 0,
+      };
+    }
     this.world.update(dt, { rotary, ...(block !== undefined ? { block } : {}), shake, ...(padId ? { padId } : {}) });
     this.hudT += dt;
     if (this.hudT > 0.12) {
@@ -732,14 +742,15 @@ export class Game {
     const show = this.mode === "explore" || this.mode === "plan" || this.mode === "production" || this.mode === "over";
     for (const [id, l] of this.labels) {
       const p = this.world.pads.get(id)!;
-      const s = show ? this.world.project(new THREE.Vector3(p.x, p.y + 3.2, p.z)) : null;
-      const topLimit = this.top.getBoundingClientRect().bottom + 40;
+      const s = show ? this.world.project(this.labelPos.set(p.x, p.y + 3.2, p.z)) : null;
+      const topLimit = this.topBottom + 40;
       if (!s || s.y < topLimit || s.x < 20 || s.x > innerWidth - 20) {
-        l.style.display = "none";
+        if (l.style.display !== "none") l.style.display = "none";
         continue;
       }
-      l.style.display = "";
-      l.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -100%)`;
+      if (l.style.display) l.style.display = "";
+      const tf = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px) translate(-50%, -100%)`;
+      if (l.style.transform !== tf) l.style.transform = tf;
       const w = this.wells.find((x) => x.pad === id);
       const span = l.querySelector("span")!;
       const txt = w ? (w.status === "producing" ? `${Math.round(rateAt(w.ip, this.hours - w.onlineHour))} BOPD` : "P&A") : "Staked";
@@ -806,6 +817,11 @@ class DrillHud {
   private introEl: HTMLElement | null = null;
   private flashF = -1;
   private flashT = 0;
+  private headEls!: Record<"name" | "phase" | "md" | "tvd" | "inc" | "day" | "well" | "cash", HTMLElement> & { cashCell: HTMLElement };
+  private coachText = "";
+  private layoutDirty = true;
+  private cachedInsets = { top: 0, bottom: 0 };
+  private mudEls!: { win: HTMLElement; next: HTMLElement; mw: HTMLElement; tgt: HTMLElement };
 
   constructor(private sound: Sound, private world: World) {
     this.wob = new Lever("Weight on bit", (v) => `${Math.round(v * 60)} klb`, 0.35, ["0", "60"]);
@@ -847,6 +863,17 @@ class DrillHud {
     mudHead.append(el("span", "", "Mud weight"), this.mudVal);
     this.mudBar.append(mudHead, el("div", "mudrow"));
     this.mudBar.querySelector(".mudrow")!.append(mudMinus, mudScale, mudPlus);
+    this.mudEls = {
+      win: mudScale.querySelector(".win:not(.next)")!,
+      next: mudScale.querySelector(".win.next")!,
+      mw: mudScale.querySelector(".mw")!,
+      tgt: mudScale.querySelector(".tgt")!,
+    };
+    addEventListener("resize", () => {
+      this.layoutDirty = true;
+      this.gamma.invalidate();
+      this.planView.invalidate();
+    });
 
     this.btnTrip = el("button", "btn small", "Trip for bit");
     this.btnTD = el("button", "btn small primary", "Call TD");
@@ -882,8 +909,23 @@ class DrillHud {
     this.rpm.set(d.rpm);
     this.dial.set(d.toolface);
     this.setSlide(false);
-    this.head.dataset.name = name;
-    this.head.innerHTML = "";
+    this.head.innerHTML = `
+      <div class="well"><b></b><span></span></div>
+      <div class="nums">
+        <div><span>MD</span><b></b></div>
+        <div><span>TVD</span><b></b></div>
+        <div><span>Inc</span><b></b></div>
+        <div class="wide"><span>Day</span><b></b></div>
+        <div class="wide"><span>Well</span><b></b></div>
+        <div class="cashcell"><span>Cash</span><b></b></div>
+      </div>`;
+    const bs = this.head.querySelectorAll("b");
+    this.headEls = { name: bs[0]!, phase: this.head.querySelector(".well span")!, md: bs[1]!, tvd: bs[2]!, inc: bs[3]!, day: bs[4]!, well: bs[5]!, cash: bs[6]!, cashCell: this.head.querySelector(".cashcell")! };
+    this.headEls.name.textContent = name;
+    this.coachText = "";
+    this.layoutDirty = true;
+    this.gamma.invalidate();
+    this.planView.invalidate();
   }
 
   setSection(anchors: { name: string; y: number; formation: number }[]): void {
@@ -919,10 +961,16 @@ class DrillHud {
 
   /** How much of the screen the HUD covers above and below the section. */
   insets(): { top: number; bottom: number } {
-    const deck = this.root.querySelector(".deck")!.getBoundingClientRect();
-    const coach = this.coach.getBoundingClientRect();
-    const landscape = innerWidth > innerHeight && innerHeight < 520;
-    return { top: coach.bottom + 6, bottom: landscape ? 0 : Math.max(0, innerHeight - deck.top + 6) };
+    // Measured only when the layout can have changed (new coach line, resize): a layout read after
+    // the frame's DOM writes would force the browser to lay the page out again, every frame.
+    if (this.layoutDirty) {
+      this.layoutDirty = false;
+      const deck = this.root.querySelector(".deck")!.getBoundingClientRect();
+      const coach = this.coach.getBoundingClientRect();
+      const landscape = innerWidth > innerHeight && innerHeight < 520;
+      this.cachedInsets = { top: coach.bottom + 6, bottom: landscape ? 0 : Math.max(0, innerHeight - deck.top + 6) };
+    }
+    return this.cachedInsets;
   }
 
   stop(): void {
@@ -984,27 +1032,32 @@ class DrillHud {
     this.root.classList.toggle("busy", busy);
     this.root.dataset.phase = phase;
 
-    // Header.
+    // Header: fixed nodes, text written only when it changes.
     const cost = totalCost(d) + COSTS.moveIn;
-    this.head.innerHTML = `
-      <div class="well"><b>${this.head.dataset.name}</b><span>${busy ? d.busyLabel : phaseName(phase, d)} · ${f.name}</span></div>
-      <div class="nums">
-        <div><span>MD</span><b>${Math.round(d.md).toLocaleString("en-US")}</b></div>
-        <div><span>TVD</span><b>${Math.round(d.tvd).toLocaleString("en-US")}</b></div>
-        <div><span>Inc</span><b>${d.inc.toFixed(1)}°</b></div>
-        <div class="wide"><span>Day</span><b>${(d.hours / 24).toFixed(1)}</b></div>
-        <div class="wide"><span>Well</span><b>${moneyK(cost)}</b></div>
-        <div class="${cashNow < 0 ? "neg" : ""}"><span>Cash</span><b>${moneyK(cashNow)}</b></div>
-      </div>`;
+    const h = this.headEls;
+    text(h.phase, `${busy ? d.busyLabel : phaseName(phase, d)} · ${f.name}`);
+    text(h.md, Math.round(d.md).toLocaleString("en-US"));
+    text(h.tvd, Math.round(d.tvd).toLocaleString("en-US"));
+    text(h.inc, `${d.inc.toFixed(1)}°`);
+    text(h.day, (d.hours / 24).toFixed(1));
+    text(h.well, moneyK(cost));
+    text(h.cash, moneyK(cashNow));
+    h.cashCell.classList.toggle("neg", cashNow < 0);
     void hours;
 
-    this.coach.innerHTML = coachLine(d);
+    const coach = coachLine(d);
+    if (coach !== this.coachText) {
+      this.coachText = coach;
+      this.coach.innerHTML = coach;
+      this.layoutDirty = true;
+    }
 
     // Gauges.
     const set = (key: string, v: number, text: string, bad: boolean, warn = false) => {
       const g = this.gaugeEls[key]!;
-      g.bar.style.width = `${Math.min(100, Math.max(0, v * 100))}%`;
-      g.val.textContent = text;
+      const w = `scaleX(${Math.min(1, Math.max(0, Math.round(v * 200) / 200))})`;
+      if (g.bar.style.transform !== w) g.bar.style.transform = w;
+      if (g.val.textContent !== text) g.val.textContent = text;
       g.cell.classList.toggle("bad", bad);
       g.cell.classList.toggle("warn", warn && !bad);
     };
@@ -1016,22 +1069,21 @@ class DrillHud {
     // Mud window: this rock's, and the next one's when it is close.
     const lo = 8, hi = 14;
     const pct = (v: number) => `${((v - lo) / (hi - lo)) * 100}%`;
-    const win = this.mudBar.querySelector<HTMLElement>(".win:not(.next)")!;
+    const { win, next: nextWin } = this.mudEls;
     win.style.left = pct(f.pore);
     win.style.width = `calc(${pct(f.frac)} - ${pct(f.pore)})`;
     const nf = FORMATIONS[d.formation + 1];
-    const nextWin = this.mudBar.querySelector<HTMLElement>(".win.next")!;
     const ahead = nf && d.formation + 1 <= PAY ? nf.top - d.tvd : Infinity;
     if (nf && ahead < 900 && ahead > 0) {
       nextWin.style.display = "";
       nextWin.style.left = pct(nf.pore);
       nextWin.style.width = `calc(${pct(nf.frac)} - ${pct(nf.pore)})`;
     } else nextWin.style.display = "none";
-    this.mudBar.querySelector<HTMLElement>(".mw")!.style.left = pct(d.mw);
-    this.mudBar.querySelector<HTMLElement>(".tgt")!.style.left = pct(d.mwTarget);
+    this.mudEls.mw.style.left = pct(d.mw);
+    this.mudEls.tgt.style.left = pct(d.mwTarget);
     const outside = d.mw < f.pore || d.mw > f.frac;
     this.mudBar.classList.toggle("bad", outside);
-    this.mudVal.textContent = Math.abs(d.mw - d.mwTarget) > 0.05 ? `${d.mw.toFixed(1)} → ${d.mwTarget.toFixed(1)} ppg` : `${d.mw.toFixed(1)} ppg`;
+    text(this.mudVal, Math.abs(d.mw - d.mwTarget) > 0.05 ? `${d.mw.toFixed(1)} → ${d.mwTarget.toFixed(1)} ppg` : `${d.mw.toFixed(1)} ppg`);
 
     // Instruments.
     this.gamma.draw(d.log, d.md);
@@ -1043,17 +1095,23 @@ class DrillHud {
     this.anchors.forEach((a, i) => {
       const e = this.flEls[i]!;
       const s = w.sectionToScreen(d.h / 100, a.y);
-      if (!s || s.y < 90 || s.y > innerHeight * 0.62 || this.surface) {
-        e.style.display = "none";
+      if (!s || s.y < this.cachedInsets.top + 12 || s.y > innerHeight * 0.62 || this.surface) {
+        if (e.style.display !== "none") e.style.display = "none";
         return;
       }
-      e.style.display = "";
-      e.style.transform = `translateY(${s.y}px)`;
+      if (e.style.display) e.style.display = "";
+      const tf = `translateY(${Math.round(s.y)}px)`;
+      if (e.style.transform !== tf) e.style.transform = tf;
       e.classList.toggle("here", a.formation === d.formation || (a.formation === PAY && d.inPay));
       e.classList.toggle("flash", this.flashT > 0 && a.formation === this.flashF);
     });
     void bitXY;
   }
+}
+
+/** Write text only when it differs: an unchanged write still invalidates layout. */
+function text(e: HTMLElement, t: string): void {
+  if (e.textContent !== t) e.textContent = t;
 }
 
 function phaseName(p: string, d: Drill): string {

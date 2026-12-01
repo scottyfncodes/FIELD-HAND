@@ -322,7 +322,8 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 .gauge span { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--paper-3); font-weight: 600; }
 .gauge b { font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
 .gtrack { grid-column: 1 / -1; height: 5px; background: rgba(234, 223, 198, 0.1); border-radius: 3px; overflow: hidden; margin-top: 3px; }
-.gtrack i { display: block; height: 100%; background: var(--ok); border-radius: 3px; transition: width 0.15s linear; }
+/* Bars scale rather than resize, so a moving gauge never triggers a layout. */
+.gtrack i { display: block; height: 100%; width: 100%; background: var(--ok); border-radius: 3px; transform-origin: 0 50%; transform: scaleX(0); transition: transform 0.15s linear; }
 .g-rop .gtrack i { background: var(--brass); }
 .gauge.warn b { color: var(--warn); }
 .gauge.warn .gtrack i { background: var(--warn); }

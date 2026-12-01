@@ -63,17 +63,24 @@ export class Dust {
     p.setXYZ(i, x + (Math.random() - 0.5) * 0.15, y + 0.08, z + (Math.random() - 0.5) * 0.15);
     this.vel.set([vx * 0.2 + (Math.random() - 0.5) * 0.15, 0.25 + Math.random() * 0.2, vz * 0.2 + (Math.random() - 0.5) * 0.15], i * 3);
     this.life[i] = 1;
+    this.live = true;
   }
 
+  private live = true;
+
   update(dt: number): void {
+    // Nothing in the air and nothing changed: skip the three buffer uploads.
+    if (!this.live) return;
     const p = this.points.geometry.getAttribute("position") as THREE.BufferAttribute;
     const s = this.points.geometry.getAttribute("aSize") as THREE.BufferAttribute;
     const a = this.points.geometry.getAttribute("aAlpha") as THREE.BufferAttribute;
+    let any = false;
     for (let i = 0; i < this.n; i++) {
       if (this.life[i]! <= 0) {
         a.setX(i, 0);
         continue;
       }
+      any = true;
       this.life[i] = this.life[i]! - dt / 2.4;
       const l = Math.max(0, this.life[i]!);
       p.setXYZ(i, p.getX(i) + this.vel[i * 3]! * dt, p.getY(i) + this.vel[i * 3 + 1]! * dt * l, p.getZ(i) + this.vel[i * 3 + 2]! * dt);
@@ -81,6 +88,8 @@ export class Dust {
       a.setX(i, l * l * 0.55);
     }
     p.needsUpdate = s.needsUpdate = a.needsUpdate = true;
+    // One last upload with every alpha at zero, then rest until the next emit.
+    this.live = any;
   }
 }
 

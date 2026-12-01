@@ -137,6 +137,7 @@ export class Cutaway {
   private loggedTicks = new LineSegments2(new LineSegmentsGeometry(), new LineMaterial({ color: 0xf4ead6, linewidth: 2.2, worldUnits: false }));
   private flowT = 0;
   private lastBuild = -1;
+  private sinceBuild = 0;
   readonly labelAnchors: { name: string; y: number; formation: number }[] = [];
 
   constructor(seed: string, k: Knowledge, plan: Plan, terrain: Terrain, groundY: number) {
@@ -307,8 +308,10 @@ export class Cutaway {
     const hm = this.halo.material as THREE.MeshBasicMaterial;
     hm.opacity = 0.25 + 0.25 * Math.sin(performance.now() * 0.004);
 
-    if (d.path.length !== this.lastBuild) {
+    this.sinceBuild += dt;
+    if (d.path.length !== this.lastBuild && (this.sinceBuild > 0.12 || d.status !== "drilling")) {
       this.lastBuild = d.path.length;
+      this.sinceBuild = 0;
       this.rebuild(d);
     }
 

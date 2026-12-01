@@ -163,15 +163,35 @@ export class GammaStrip {
   private ctx: CanvasRenderingContext2D;
   private w = 0;
   private h = 0;
+  private drawnMd = -1;
+  private drawnLen = -1;
 
   constructor() {
     this.ctx = this.canvas.getContext("2d")!;
   }
 
+  /** Force the next draw (after a resize). */
+  /** Size is read once here (on start and resize), never while drawing: a read there forces layout. */
+  private cw = 0;
+  private ch = 0;
+
+  invalidate(): void {
+    this.drawnMd = -1;
+    this.cw = 0;
+  }
+
   draw(log: { md: number; gamma: number }[], md: number, payCut = 75): void {
+    // Nothing new to show: the bit hasn't moved a pixel's worth and no reading was added.
+    if (Math.abs(md - this.drawnMd) < 1.5 && log.length === this.drawnLen) return;
     const dpr = Math.min(2, devicePixelRatio);
-    const cw = this.canvas.clientWidth, ch = this.canvas.clientHeight;
+    if (this.cw === 0) {
+      this.cw = this.canvas.clientWidth;
+      this.ch = this.canvas.clientHeight;
+    }
+    const cw = this.cw, ch = this.ch;
     if (cw === 0) return;
+    this.drawnMd = md;
+    this.drawnLen = log.length;
     if (cw * dpr !== this.w || ch * dpr !== this.h) {
       this.w = this.canvas.width = Math.round(cw * dpr);
       this.h = this.canvas.height = Math.round(ch * dpr);
@@ -248,13 +268,35 @@ export class PlanView {
     this.ctx = this.canvas.getContext("2d")!;
   }
 
+  private key = "";
+  private cw = 0;
+  private ch = 0;
+
+  invalidate(): void {
+    this.key = "";
+    this.cw = 0;
+  }
+
   draw(path: { h: number; off: number }[], reach: number, corridor: number, bit: { h: number; off: number }): void {
     const dpr = Math.min(2, devicePixelRatio);
-    const cw = this.canvas.clientWidth, ch = this.canvas.clientHeight;
+    if (this.cw === 0) {
+      this.cw = this.canvas.clientWidth;
+      this.ch = this.canvas.clientHeight;
+    }
+    const cw = this.cw, ch = this.ch;
     if (cw === 0) return;
-    this.canvas.width = Math.round(cw * dpr);
-    this.canvas.height = Math.round(ch * dpr);
+    // Redraw only when the bit has moved visibly (or the size changed); resizing a canvas reallocates it.
+    const key = `${cw}x${ch}:${path.length}:${Math.round(bit.h / 20)}:${Math.round(bit.off / 5)}`;
+    if (key === this.key) return;
+    this.key = key;
+    const W = Math.round(cw * dpr), H = Math.round(ch * dpr);
+    if (this.canvas.width !== W || this.canvas.height !== H) {
+      this.canvas.width = W;
+      this.canvas.height = H;
+    }
     const c = this.ctx;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, W, H);
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     const pad = 8;
     const L = reach + 600;
