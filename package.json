@@ -1,0 +1,32 @@
+{
+  "name": "field-hand",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "BLACK GOLD: Field Hand. A 3D arcade oilfield experiment.",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test --trace off",
+    "ci": "npm run typecheck && npm run test && vite build"
+  },
+  "dependencies": {
+    "@fontsource/barlow-condensed": "^5.3.0",
+    "@fontsource/big-shoulders-stencil-display": "^5.3.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}
