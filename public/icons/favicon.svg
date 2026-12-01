@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Field Hand</title>
+  <g transform="translate(256 256) scale(1.42) translate(-256 -360)">
+    <polygon points="76.0,457.0 256.0,548.0 256.0,561.0 76.0,471.0" fill="#3a281d"/>
+    <polygon points="256.0,548.0 436.0,457.0 436.0,471.0 256.0,561.0" fill="#2a1c14"/>
+    <polygon points="76.0,457.0 256.0,367.0 436.0,457.0 256.0,548.0" fill="#4a3324"/>
+    <polygon points="86.0,281.0 256.0,366.0 256.0,412.0 86.0,327.0" fill="#b65a3c"/>
+    <polygon points="256.0,366.0 426.0,281.0 426.0,327.0 256.0,412.0" fill="#8a3f29"/>
+    <polygon points="86.0,327.0 256.0,412.0 256.0,462.0 86.0,377.0" fill="#d9d1bd"/>
+    <polygon points="256.0,412.0 426.0,327.0 426.0,377.0 256.0,462.0" fill="#a9a08b"/>
+    <polygon points="86.0,377.0 256.0,462.0 256.0,486.0 86.0,401.0" fill="#4c4640"/>
+    <polygon points="256.0,462.0 426.0,377.0 426.0,401.0 256.0,486.0" fill="#35302c"/>
+    <polygon points="86.0,401.0 256.0,486.0 256.0,506.0 86.0,421.0" fill="#f0b84f"/>
+    <polygon points="256.0,486.0 426.0,401.0 426.0,421.0 256.0,506.0" fill="#b5862f"/>
+    <polygon points="86.0,421.0 256.0,506.0 256.0,542.0 86.0,457.0" fill="#4c4640"/>
+    <polygon points="256.0,506.0 426.0,421.0 426.0,457.0 256.0,542.0" fill="#35302c"/>
+    <polygon points="86.0,281.0 256.0,196.0 426.0,281.0 256.0,366.0" fill="#cdb184"/>
+    <line x1="256" y1="366" x2="256" y2="542" stroke="#1d1611" stroke-opacity="0.35" stroke-width="2"/>
+    <path d="M166,327.0 L166,403.0 Q166,466.1 204,469.0 L236,485.0" fill="none" stroke="#1d1611" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M166,327.0 L166,403.0 Q166,466.1 204,469.0 L236,485.0" fill="none" stroke="#ffd27a" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="236" cy="485.0" r="13" fill="#ffd27a" stroke="#1d1611" stroke-width="5"/>
+    <polygon points="140.0,315.0 166.0,302.0 192.0,315.0 166.0,328.0" fill="#e2d2ad"/>
+    <polygon points="146.0,319.0 186.0,319.0 186.0,307.0 146.0,307.0" fill="#8a2f26"/>
+    <line x1="144" y1="307.0" x2="160" y2="199.0" stroke="#f6eedd" stroke-width="13" stroke-linecap="round"/>
+    <line x1="188" y1="307.0" x2="172" y2="199.0" stroke="#f6eedd" stroke-width="13" stroke-linecap="round"/>
+    <polygon points="150.0,201.0 182.0,201.0 180.0,187.0 152.0,187.0" fill="#8a2f26"/>
+  </g>
+</svg>
