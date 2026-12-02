@@ -47,13 +47,12 @@ test("an interrupted well, its results screen and the discovery's first months a
   test.skip(info.project.name !== "iphone-13", "one long drilling run is enough; the desktop project covers the rest");
   const errors = await boot(page);
   await expect(page.getByRole("button", { name: /Take the lease/ })).toBeVisible();
-  await page.evaluate(() => { try { localStorage.setItem("fh-tips-off", "1"); } catch { /* */ } });
   await page.getByRole("button", { name: /Take the lease/ }).click();
   await page.getByRole("button", { name: /^Go to Pad/ }).click();
   await page.getByRole("button", { name: /Plan the discovery well/ }).click();
   await page.getByRole("button", { name: /Rig up and spud/ }).click();
   await page.waitForFunction(() => fh().game.mode === "drill" && !fh().game.sectionOpening, null, { timeout: 120_000 });
-  await page.evaluate(() => { fh().game.autopilot = true; fh().game.speed = 10; });
+  await page.evaluate(() => { fh().game.tutor.setEnabled(false); fh().game.tutor.close(); fh().game.autopilot = true; fh().game.speed = 10; });
   await page.waitForFunction(() => fh().game.drill.inc > 30, null, { timeout: 120_000 });
   await page.evaluate(() => { fh().game.speed = 0; fh().game.drill.wob = 0.47; fh().game.drill.mwTarget = 10.7; });
   const before = await page.evaluate(() => {
