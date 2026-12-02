@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { FORMATIONS, PADS, PAY, emptyKnowledge, formationAt, ground, maxLateralReach, payTop, prognosedTop, LEASE_HALF_FT, SETBACK_FT } from "../../src/sim/geology";
 import { MAX_LATERAL_FT, PLAN_RADIUS, makePlan, rates, startDrill, step, totalCost } from "../../src/sim/drill";
-import { barrelsBetween, initialRate, netback, oilPrice, openBook, post, cash, pv10, rateAt } from "../../src/sim/economy";
+import { START_CASH, barrelsBetween, initialRate, netback, oilPrice, openBook, post, cash, pv10, rateAt } from "../../src/sim/economy";
 import { runBot } from "./bot";
 
 const SEED = "a1b2c3d4e5f60718";
@@ -149,7 +149,7 @@ describe("economics", () => {
     post(b, 0, "drilling", "Drilling", -0.004);
     post(b, 0, "drilling", "Drilling", -1234.567);
     expect(Number.isInteger(b.cents)).toBe(true);
-    expect(cash(b)).toBeCloseTo(2_400_000 - 1234.57, 2);
+    expect(cash(b)).toBeCloseTo(START_CASH - 1234.57, 2);
   });
 
   test("decline integrates consistently", () => {

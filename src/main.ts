@@ -17,8 +17,12 @@ function boot(): void {
     ui.innerHTML = `<div class="nogl"><h1>BLACK GOLD</h1><p>This experiment needs WebGL, and this browser has it switched off.</p></div>`;
     return;
   }
-  const seed = new URLSearchParams(location.search).get("seed") ?? undefined;
-  const game = new Game(world, ui, seed && /^[0-9a-f]{16}$/.test(seed) ? seed : undefined);
+  const q = new URLSearchParams(location.search);
+  const seed = q.get("seed") ?? undefined;
+  // "Start a new company" lands straight on a fresh lease; the address is tidied so a reload shows the title.
+  const skipTitle = q.has("new");
+  if (skipTitle) history.replaceState(null, "", location.pathname);
+  const game = new Game(world, ui, seed && /^[0-9a-f]{16}$/.test(seed) ? seed : undefined, { skipTitle });
   addEventListener("resize", () => world.resize());
   let last = performance.now();
   let running = true;

@@ -14,6 +14,7 @@ import { ABOVE_PAY, FORMATIONS, PAY, ground, prognosedTopOf, trueTop, type Knowl
 import { planXY, PLAN_RADIUS, type Drill, type Plan } from "../sim/drill";
 import { BLOCK, FT, toWorldX, toWorldZ } from "./coords";
 import type { Terrain } from "./terrain";
+import { DrillString } from "./bha";
 
 const PATTERN_ID: Record<string, number> = { blank: 0, dots: 1, dash: 2, brick: 3, cross: 4, chert: 5 };
 export const SECTION_BOTTOM = -92;
@@ -127,10 +128,11 @@ export class Cutaway {
   private payTruth: THREE.Mesh | null = null;
   private payTruthTop = line(0xe2b04a, 2.5);
   private payTruthBase = line(0xe2b04a, 2.5);
-  private bore = line(0x17110d, 6);
-  private boreInner = line(0xffffff, 3);
-  private bit = new THREE.Group();
-  private bitSpin = new THREE.Group();
+  /** The hole (dark wall) and, inside it, the log trace: gold where it logged the pay. */
+  private bore = line(0x17110d, 10);
+  private boreInner = line(0xffffff, 6.5);
+  private string = new DrillString();
+  private bitPos = new THREE.Vector3();
   private halo: THREE.Mesh;
   private cuttings: THREE.Points;
   private tops: Line2[] = [];
@@ -237,32 +239,11 @@ export class Cutaway {
     this.boreInner.material.vertexColors = true;
     this.boreInner.material.needsUpdate = true;
 
-    // The bit: bent housing, motor and a tricone face, with a soft lamp so it can be found at a glance.
-    const sb = new THREE.Group();
-    const steel = new THREE.MeshStandardMaterial({ color: 0x9a9d9f, metalness: 0.75, roughness: 0.35, flatShading: true });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x7d8185, metalness: 0.6, roughness: 0.4, flatShading: true });
-    const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 3.2, 8), dark);
-    motor.position.y = 1.9;
-    const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.3, 0.6, 8), steel);
-    housing.position.y = 0.55;
-    housing.rotation.z = 0.12;
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.55, 6), steel);
-    cone.rotation.x = Math.PI;
-    cone.position.y = 0;
-    this.bitSpin.add(cone);
-    for (let i = 0; i < 3; i++) {
-      const c = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.3, 5), new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.6, roughness: 0.4, flatShading: true }));
-      const a = (i / 3) * Math.PI * 2;
-      c.position.set(Math.cos(a) * 0.2, -0.12, Math.sin(a) * 0.2);
-      c.rotation.set(Math.PI, 0, 0);
-      this.bitSpin.add(c);
-    }
-    sb.add(motor, housing, this.bitSpin);
-    sb.rotation.x = 0;
-    this.bit.add(sb);
+    // The drill string and its bottom-hole assembly, with a soft lamp at the bit so it can be found at a glance.
+    this.string.group.position.z = 0;
     this.halo = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.25, 40), new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.55, depthWrite: false }));
     this.halo.position.z = -0.01;
-    this.group.add(this.bit, this.halo);
+    this.group.add(this.string.group, this.halo);
 
     // Cuttings riding the mud up the annulus.
     const N = 90;
@@ -290,23 +271,16 @@ export class Cutaway {
         l.gapSize = viewHeight / 110;
       }
     }
-    const hs = viewHeight * 0.028;
-    this.bit.scale.setScalar(hs);
-    this.halo.scale.setScalar(hs * 1.4);
+    this.string.setZoom(viewHeight, width, height);
+    this.halo.scale.setScalar(viewHeight * 0.028 * 1.4);
   }
 
   /** Redraw what the wellbore has logged and move the bit. */
   update(d: Drill, dt: number): void {
     const bx = d.h / FT, by = -d.tvd / FT;
-    const inc = (d.inc * Math.PI) / 180;
-    this.bit.position.set(bx, by, 0.05);
-    // Point the assembly along the hole: local -y of the bit model is the direction of drilling.
-    this.bit.rotation.set(0, 0, inc);
     this.halo.position.set(bx, by, -0.008);
-    const turning = d.status === "drilling" && d.wob >= 0.03;
-    if (turning) this.bitSpin.rotation.y += dt * (d.slide ? 10 : 10 + d.rpm * 22);
     const hm = this.halo.material as THREE.MeshBasicMaterial;
-    hm.opacity = 0.25 + 0.25 * Math.sin(performance.now() * 0.004);
+    hm.opacity = 0.18 + 0.18 * Math.sin(performance.now() * 0.004);
 
     this.sinceBuild += dt;
     if (d.path.length !== this.lastBuild && (this.sinceBuild > 0.12 || d.status !== "drilling")) {
@@ -314,6 +288,7 @@ export class Cutaway {
       this.sinceBuild = 0;
       this.rebuild(d);
     }
+    this.string.update(d, dt, this.bitPos.set(bx, by, 0));
 
     // Cuttings flow.
     this.flowT += dt * (d.status === "drilling" ? 0.7 : 0.25);
@@ -352,6 +327,7 @@ export class Cutaway {
     col.push(c.r, c.g, c.b);
     setLine(this.bore, pos);
     setLine(this.boreInner, pos.map((v, i) => (i % 3 === 2 ? 0.01 : v)), col);
+    this.string.setPath(pos);
 
     // The pay as logged: solid, wherever the wellbore came near enough to correlate it.
     const seen = pts.filter((p) => p.tvd > p.top - 140);
@@ -396,6 +372,7 @@ export class Cutaway {
   }
 
   dispose(): void {
+    this.string.dispose();
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();

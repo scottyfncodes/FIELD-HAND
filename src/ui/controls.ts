@@ -227,7 +227,8 @@ export class GammaStrip {
     c.stroke();
     c.setLineDash([]);
     // Shaded trace: gold where clean.
-    let i = log.length - 1;
+    // (Before the first reading the log is empty: the loops below then draw nothing.)
+    let i = Math.max(0, log.length - 1);
     while (i > 0 && log[i]!.md > top) i--;
     c.beginPath();
     c.moveTo(x(0), y(log[i]?.md ?? md));

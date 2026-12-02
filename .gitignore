@@ -3,3 +3,5 @@ dist
 test-results
 playwright-report
 .vercel
+campaign-audit.txt
+*.tmp.mjs

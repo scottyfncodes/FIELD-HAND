@@ -24,12 +24,10 @@ export const COSTS = {
   plugAndAbandon: 45000,
 } as const;
 
-export const START_CASH = 2_400_000;
+export const START_CASH = 2_600_000;
 export const ROYALTY = 1 / 8;
 export const SEVERANCE_TAX = 0.046;
 export const LOE_PER_BBL = 3.5;
-/** How far the bank lets the account run dry in the middle of a well. */
-export const CREDIT_LINE = 400_000;
 /** Initial rate (bbl/day) per effective foot of lateral in the pay. */
 export const IP_PER_FT = 0.13;
 /** Hyperbolic decline (b = 1): q = IP / (1 + D t), D a year. */
@@ -87,7 +85,7 @@ export function dateOf(hours: number): string {
 
 // ── The books: a single-entry cash book in whole cents, enough for one company and its wells.
 
-export type Category = "drilling" | "move-in" | "seismic" | "completion" | "casing" | "abandonment" | "oil sales";
+export type Category = "capital" | "drilling" | "move-in" | "seismic" | "completion" | "casing" | "abandonment" | "oil sales" | "interest" | "well sale";
 
 export interface Entry {
   hour: number;
@@ -101,16 +99,30 @@ export interface Book {
   entries: Entry[];
 }
 
-export const openBook = (): Book => ({ cents: START_CASH * 100, entries: [{ hour: 0, category: "oil sales", memo: "Opening capital", cents: START_CASH * 100 }] });
+export const openBook = (): Book => ({ cents: START_CASH * 100, entries: [{ hour: 0, category: "capital", memo: "Opening capital", cents: START_CASH * 100 }] });
 
 export function post(b: Book, hour: number, category: Category, memo: string, dollars: number): void {
   const cents = Math.round(dollars * 100);
   if (cents === 0) return;
   b.cents += cents;
-  const last = b.entries[b.entries.length - 1];
-  // Running charges (rig time, oil sales) fold into one line per category and memo.
-  if (last && last.category === category && last.memo === memo) last.cents += cents;
-  else b.entries.push({ hour, category, memo, cents });
+  // Running charges (rig time, oil sales, interest) fold into one line per category and memo, even
+  // while they take turns: look back over the last few lines.
+  const n = b.entries.length;
+  for (let i = n - 1; i >= Math.max(0, n - 4); i--) {
+    const e = b.entries[i]!;
+    if (e.category === category && e.memo === memo) {
+      e.cents += cents;
+      return;
+    }
+  }
+  b.entries.push({ hour, category, memo, cents });
 }
 
 export const cash = (b: Book) => b.cents / 100;
+
+/** Everything the books have posted to one category (dollars, signed). */
+export function categoryTotal(b: Book, category: Category): number {
+  let c = 0;
+  for (const e of b.entries) if (e.category === category) c += e.cents;
+  return c / 100;
+}

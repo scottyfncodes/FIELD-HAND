@@ -1,49 +1,56 @@
 /**
  * The game: one company, one lease, a well at a time. Explore, plan, rig up, drill, decide,
- * produce, and go again while the money lasts.
+ * produce, and go again while the money lasts. The company's money rules live in sim/company.ts;
+ * this file shows them and asks the player.
  */
 import * as THREE from "three";
 import { World } from "./world/world";
 import { Sound } from "./audio/sound";
 import { Dial, GammaStrip, Lever, PlanView, el } from "./ui/controls";
+import { Tutor } from "./ui/tutor";
 import {
-  FORMATIONS, OFFSETS, PADS, PAY, emptyKnowledge, ground, maxLateralReach, prognosedQuality, prognosedThickness, prognosedTop,
-  type Knowledge, type PadSite,
+  FORMATIONS, PADS, PAY, ground, prognosedQuality, prognosedThickness, prognosedTop, type PadSite,
 } from "./sim/geology";
 import {
-  CORRIDOR_FT, MAX_LATERAL_FT, PLAN_RADIUS, bitXY, callTD, makePlan, phaseOf, planXY, startDrill, step, timeScale, totalCost, tripForBit,
+  CORRIDOR_FT, MAX_LATERAL_FT, PLAN_RADIUS, callTD, makePlan, phaseOf, planXY, startDrill, step, timeScale, totalCost, tripForBit,
   type Drill, type DrillEvent, type Plan,
 } from "./sim/drill";
+import { COSTS, START_CASH, barrelsBetween, cash, categoryTotal, dateOf, netback, post, pv10, rateAt } from "./sim/economy";
 import {
-  COSTS, CREDIT_LINE, barrelsBetween, cash, dateOf, initialRate, monthOf, netback, oilPrice, openBook, post, pv10, rateAt, type Book,
-} from "./sim/economy";
+  CONTRACTOR, CURE_DAYS, DISCOVERY_MIN_LATERAL, DISCOVERY_NTE, DISCOVERY_TEST_IP, SALE_FRACTION, advance, afe, bankRoom, bestAzimuth,
+  canComplete, canFund, caseWell, chargeDrilling, companyValue, creditLine, debt, drilledIp, finishWell, freePads, headroom,
+  monthlyCashFlow, nearestOffset, newCompany, onDiscovery, overCap, potentialIp, price, producing, production, salePrice, sellWell,
+  spud, standing, summarize, wellBarrels, wellIp, type Company, type Operation, type Standing, type WellRecord,
+} from "./sim/company";
 import { toWorldX, toWorldZ } from "./world/coords";
 import { autoDrive } from "./sim/autodriller";
 
 type Mode = "title" | "explore" | "plan" | "rigup" | "drill" | "result" | "production" | "over";
 
-interface Well {
-  pad: string;
-  name: string;
-  azi: number;
-  ip: number;
-  onlineHour: number;
-  status: "producing" | "plugged";
-  cost: number;
-  payFt: number;
-  lateralFt: number;
+interface Action {
+  label: string;
+  primary?: boolean;
+  disabled?: boolean;
+  note?: string;
+  onClick: () => void;
 }
 
 const money = (n: number) => (n < 0 ? "−$" : "$") + Math.round(Math.abs(n)).toLocaleString("en-US");
 const moneyK = (n: number) => (Math.abs(n) >= 1e6 ? `${n < 0 ? "−" : ""}$${(Math.abs(n) / 1e6).toFixed(2)}M` : `${n < 0 ? "−" : ""}$${Math.round(Math.abs(n) / 1000).toLocaleString("en-US")}k`);
 const ft = (n: number) => `${Math.round(n).toLocaleString("en-US")} ft`;
-const MIN_TO_SPUD = 500_000;
-const WELL_NAMES = ["Caprock Draw 14 No. 1H", "Caprock Draw 14 No. 2H", "Caprock Draw 14 No. 3H", "Caprock Draw 14 No. 4H"];
+const num = (n: number) => Math.round(n).toLocaleString("en-US");
+const months = (m: number) => (m === Infinity ? "never, at today's price" : m < 1 ? "under a month" : m < 24 ? `about ${Math.ceil(m)} month${Math.ceil(m) === 1 ? "" : "s"}` : `about ${(m / 12).toFixed(1)} years`);
+const TIPS = 9;
 
 function newSeed(): string {
   const a = new Uint32Array(2);
   crypto.getRandomValues(a);
   return [...a].map((v) => v.toString(16).padStart(8, "0")).join("");
+}
+
+/** Start over: a fresh lease, straight to work (or to the title screen). */
+function restart(toTitle: boolean): void {
+  location.href = location.pathname + (toTitle ? "" : "?new=1");
 }
 
 export class Game {
@@ -52,44 +59,51 @@ export class Game {
   private ui: HTMLElement;
   private mode: Mode = "title";
   private seed: string;
-  private book: Book;
-  private k: Knowledge;
-  private hours = 0;
-  private wells: Well[] = [];
+  private c: Company;
   private selected: string | null = null;
   private azi = 90;
   private plan: Plan | null = null;
   private drill: Drill | null = null;
-  private chargedDrill = 0;
+  private op: Operation | null = null;
   private surveyOn = false;
   private lastTanker = 0;
   private lastCounty = 0;
   private hudT = 0;
   private toastBox!: HTMLElement;
   private sheet!: HTMLElement;
+  private scrim!: HTMLElement;
   private top!: HTMLElement;
-  private stats!: Record<"cash" | "prod" | "price" | "date", HTMLElement>;
+  private menuBtn!: HTMLButtonElement;
+  private stats!: Record<"cash" | "credit" | "prod" | "price" | "date", HTMLElement>;
   private labels = new Map<string, HTMLElement>();
   private dh!: DrillHud;
+  private tutor = new Tutor(TIPS);
   private titleEl!: HTMLElement;
   private ffwd: { left: number; total: number; done: () => void } | null = null;
-  private drillIntro = true;
   private frameT = 1;
   private topBottom = 0;
+  private topVar = -1;
   private labelPos = new THREE.Vector3();
+  /** The card the menu or the books were opened over, to put back when they close. */
+  private underlay: (() => void) | null = null;
+  private current: (() => void) | null = null;
+  private overlay = false;
+  private warnedRoom = false;
+  /** The section is still sweeping open: the rig waits for the camera. */
+  private sectionOpening = false;
   /** For automated checks: let the autodriller take the chair, and run time faster. */
   autopilot = false;
   speed = 1;
 
-  constructor(world: World, ui: HTMLElement, seed = newSeed()) {
+  constructor(world: World, ui: HTMLElement, seed = newSeed(), opts: { skipTitle?: boolean } = {}) {
     this.world = world;
     this.ui = ui;
     this.seed = seed;
-    this.book = openBook();
-    this.k = emptyKnowledge();
+    this.c = newCompany(seed);
     this.buildChrome();
-    world.paintSurvey(seed, this.k);
-    this.showTitle();
+    world.paintSurvey(seed, this.c.k);
+    if (opts.skipTitle) this.leaveTitle(true);
+    else this.showTitle();
     addEventListener("keydown", (e) => this.key(e));
     const canvas = world.renderer.domElement;
     let down: { x: number; y: number; t: number } | null = null;
@@ -102,21 +116,30 @@ export class Game {
     });
   }
 
+  /** For automated checks and the test hook. */
+  get company(): Company {
+    return this.c;
+  }
+
   // ── Chrome
 
   private buildChrome(): void {
     this.top = el("header", "topbar");
     const brand = el("div", "brand", `<span class="mark">BLACK GOLD</span><span class="sub">Field Hand</span>`);
     const stats = el("div", "stats");
-    const stat = (label: string) => {
-      const s = el("div", "stat");
+    const stat = (label: string, cls = "") => {
+      const s = el("div", `stat ${cls}`);
       const v = el("b");
       s.append(el("span", "", label), v);
       stats.appendChild(s);
       return v;
     };
-    this.stats = { cash: stat("Cash"), prod: stat("Production"), price: stat("WTI"), date: stat("Date") };
-    this.stats.cash.parentElement!.classList.add("cash");
+    this.stats = { cash: stat("Cash", "cash"), credit: stat("Credit", "credit"), prod: stat("Oil"), price: stat("WTI"), date: stat("Date", "date") };
+    const cashCell = this.stats.cash.parentElement!;
+    cashCell.setAttribute("role", "button");
+    cashCell.tabIndex = 0;
+    cashCell.title = "The books";
+    cashCell.addEventListener("click", () => this.openBooks());
     const mute = el("button", "mute", "");
     mute.type = "button";
     const paintMute = () => {
@@ -129,9 +152,17 @@ export class Game {
       this.sound.setMuted(!this.sound.muted);
       paintMute();
     };
-    this.top.append(brand, stats, mute);
+    this.menuBtn = el("button", "mute menu", "Menu");
+    this.menuBtn.type = "button";
+    this.menuBtn.onclick = () => this.openMenu();
+    const tools = el("div", "tools");
+    tools.append(mute, this.menuBtn);
+    this.top.append(brand, tools, stats);
     this.sheet = el("section", "sheet");
     this.sheet.setAttribute("aria-live", "polite");
+    // Behind the menu and the books: dims the game and keeps taps from reaching it.
+    this.scrim = el("div", "scrim");
+    this.scrim.addEventListener("click", () => this.closeOverlay());
     this.toastBox = el("div", "toasts");
     const labelBox = el("div", "padlabels");
     for (const p of PADS) {
@@ -141,22 +172,26 @@ export class Game {
       labelBox.appendChild(l);
       this.labels.set(p.id, l);
     }
-    this.dh = new DrillHud(this.sound, this.world);
-    this.ui.append(this.top, labelBox, this.dh.root, this.sheet, this.toastBox);
+    this.dh = new DrillHud(this.sound, this.world, () => this.openMenu());
+    this.tutor.onClick = () => this.sound.click();
+    this.dh.root.appendChild(this.tutor.root);
+    this.ui.append(this.top, labelBox, this.dh.root, this.scrim, this.sheet, this.toastBox);
     this.refreshStats();
   }
 
   private refreshStats(): void {
-    const c = cash(this.book);
-    this.stats.cash.textContent = money(c);
-    this.stats.cash.parentElement!.classList.toggle("neg", c < 0);
-    this.stats.prod.textContent = `${Math.round(this.production()).toLocaleString("en-US")} BOPD`;
-    this.stats.price.textContent = `$${oilPrice(this.seed, monthOf(this.hours)).toFixed(2)}`;
-    this.stats.date.textContent = dateOf(this.hours);
-  }
-
-  private production(): number {
-    return this.wells.reduce((s, w) => s + (w.status === "producing" ? rateAt(w.ip, this.hours - w.onlineHour) : 0), 0);
+    const c = cash(this.c.book);
+    const line = creditLine(this.c);
+    const s = this.stats;
+    setText(s.cash, money(c));
+    s.cash.parentElement!.classList.toggle("neg", c < 0);
+    // Credit left to draw: the line less what is already owed.
+    const left = line - debt(this.c);
+    setText(s.credit, line === 0 ? "None" : moneyK(left));
+    s.credit.parentElement!.classList.toggle("neg", line > 0 && left < 0);
+    setText(s.prod, `${num(production(this.c))} BOPD`);
+    setText(s.price, `$${price(this.c).toFixed(2)}`);
+    setText(s.date, dateOf(this.c.hours));
   }
 
   toast(text: string, kind: "info" | "good" | "bad" | "warn" = "info"): void {
@@ -167,15 +202,19 @@ export class Game {
     setTimeout(() => t.remove(), 3700);
   }
 
-  private card(title: string, body: string, actions: { label: string; primary?: boolean; disabled?: boolean; onClick: () => void; note?: string }[] = [], extra?: HTMLElement): void {
+  /**
+   * The bottom sheet. Its body scrolls; its actions stay pinned at the bottom, always reachable.
+   * `tall` cards (decisions, results, the books, endings) may use the whole height under the top bar.
+   */
+  private card(title: string, body: string, actions: Action[] = [], extra?: HTMLElement, opts: { tall?: boolean; stack?: boolean } = {}): void {
     this.sheet.innerHTML = "";
-    this.sheet.className = "sheet show";
-    const h = el("h2", "", title);
-    const b = el("div", "body", body);
-    this.sheet.append(h, b);
-    if (extra) this.sheet.appendChild(extra);
+    this.sheet.className = `sheet show${opts.tall ? " tall" : ""}`;
+    const scroll = el("div", "scroll");
+    scroll.append(el("h2", "", title), el("div", "body", body));
+    if (extra) scroll.appendChild(extra);
+    this.sheet.appendChild(scroll);
     if (actions.length) {
-      const row = el("div", "actions");
+      const row = el("div", `actions${opts.stack ? " stack" : ""}`);
       for (const a of actions) {
         const btn = el("button", a.primary ? "btn primary" : "btn", a.label + (a.note ? `<small>${a.note}</small>` : ""));
         btn.type = "button";
@@ -185,10 +224,28 @@ export class Game {
       }
       this.sheet.appendChild(row);
     }
+    // A fade at the foot of the body says there is more to read.
+    const more = () => scroll.classList.toggle("more", scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 6);
+    scroll.addEventListener("scroll", more, { passive: true });
+    requestAnimationFrame(more);
+    scroll.scrollTop = 0;
+  }
+
+  /** Show a card and remember how to show it again (for the menu and the books to return to). */
+  private screen(render: () => void): void {
+    this.current = render;
+    this.setOverlay(false);
+    render();
+  }
+
+  private setOverlay(on: boolean): void {
+    this.overlay = on;
+    this.ui.classList.toggle("overlaid", on);
   }
 
   private hideCard(): void {
     this.sheet.className = "sheet";
+    this.current = null;
   }
 
   // ── Title
@@ -203,17 +260,24 @@ export class Game {
         <div class="subtitle">Field Hand</div>
         <p>Six hundred and forty acres of caliche and mesquite, and a mile and a half of rock between you and the Wolfcamp. Oil is at sixteen dollars. The bank is nervous.</p>
         <button class="btn primary big" type="button">Take the lease</button>
-        <div class="fine">An experiment in miniature. Drag to turn the lease, pinch or scroll to zoom.</div>
+        <div class="fine">Drag to turn the lease, pinch or scroll to zoom.</div>
       </div>`);
     this.ui.appendChild(this.titleEl);
     this.titleEl.querySelector("button")!.addEventListener("click", () => {
       this.sound.unlock();
       this.sound.click();
-      this.titleEl.classList.add("out");
-      this.ui.classList.remove("titling");
-      setTimeout(() => this.titleEl.remove(), 700);
-      this.enterExplore(true);
+      this.leaveTitle(false);
     });
+  }
+
+  private leaveTitle(instant: boolean): void {
+    this.ui.classList.remove("titling");
+    if (this.titleEl) {
+      this.titleEl.classList.add("out");
+      const t = this.titleEl;
+      setTimeout(() => t.remove(), instant ? 0 : 700);
+    }
+    this.enterExplore(true);
   }
 
   // ── Explore
@@ -224,32 +288,47 @@ export class Game {
     this.world.select(null);
     this.selected = null;
     this.ui.classList.remove("drilling");
-    const free = PADS.filter((p) => !this.wells.some((w) => w.pad === p.id));
-    const c = cash(this.book);
-    const producing = this.wells.some((w) => w.status === "producing");
-    if (free.length === 0) return this.endOfLease();
-    if (c < MIN_TO_SPUD) {
-      if (producing) {
-        this.card("The account is thin", `The bank wants ${money(MIN_TO_SPUD)} on hand before it will let you spud another well. You have ${money(c)}. The pumpjacks will get you there if you give them time.`, [
-          { label: "Let the wells pump for three months", primary: true, onClick: () => this.wait(24 * 91) },
-        ]);
-      } else {
-        this.gameOver();
+    if (onDiscovery(this.c)) {
+      this.screen(() => this.discoveryCard());
+      if (first) {
+        this.world.focus(0, 6, 50, 26, 1.8);
+        setTimeout(() => { if (!this.surveyOn && this.mode === "explore") this.toggleSurvey(); }, 1400);
       }
       return;
     }
-    const surveyBtn = { label: this.surveyOn ? "Hide survey map" : "Show survey map", onClick: () => this.toggleSurvey() };
-    const seismic = this.k.seismic ? [] : [{ label: "Shoot 3D seismic", note: money(COSTS.seismic), onClick: () => this.shootSeismic() }];
-    const intro = this.wells.length === 0;
-    const title = intro ? "Caprock Draw Unit" : "Back on the lease";
-    const body = intro
-      ? `Four pad sites are staked, flagged in pink. Somewhere under all of them, at about 8,200 feet, lies the <em>Wolfcamp A</em>: forty feet of oil-bearing rock. <strong>Tap a pad</strong> to look at it. The survey map shows where the company thinks the rock is best.`
-      : `${free.length} staked pad${free.length > 1 ? "s" : ""} left. ${this.k.seismic ? "The seismic map shows where the rock is thick and rich." : "Three old wells around the lease are all the company has to go on. Seismic would show more."} Tap a pad.`;
-    this.card(title, body, [...seismic, surveyBtn]);
-    if (first) {
-      this.world.focus(0, 6, 50, 26, 1.8);
-      setTimeout(() => { if (!this.surveyOn && this.mode === "explore") this.toggleSurvey(); }, 1400);
+    const s = standing(this.c);
+    this.refreshStats();
+    switch (s.kind) {
+      case "drilled-up":
+        return this.ending("drilled-up");
+      case "broke":
+        return this.ending("broke", s.reason);
+      case "stranded":
+        return this.strandedEnd(s);
+      case "deficient":
+        return this.screen(() => this.deficientCard(s));
+      case "thin":
+        return this.screen(() => this.thinCard(s));
     }
+    const free = freePads(this.c);
+    this.screen(() => {
+      const surveyBtn = { label: this.surveyOn ? "Hide survey map" : "Show survey map", onClick: () => this.toggleSurvey() };
+      const seismic = this.c.k.seismic ? [] : [{ label: "Shoot 3D seismic", note: money(COSTS.seismic), onClick: () => this.shootSeismic() }];
+      const body = `${free.length} staked pad${free.length > 1 ? "s" : ""} left. ${this.c.k.seismic ? "The seismic map shows where the rock is thick and rich." : "Off the discovery line, three old wells are all the company has to go on. Seismic would show more."} <strong>Tap a pad.</strong>
+        <p class="money-line">${fundsLine(this.c)}</p>`;
+      this.card("Back on the lease", body, [...seismic, surveyBtn]);
+    });
+  }
+
+  /** The opening card: the deal the company starts with. */
+  private discoveryCard(): void {
+    const p = this.c.prospect;
+    this.card("Caprock Draw Unit", `
+      Four pads are staked. Under all of them, at about 8,250 feet, lies the <em>Wolfcamp A</em>: forty-odd feet of oil-bearing rock.
+      <p>The lease came with a prospect. The last operator shot a <strong>2D seismic line</strong> from <strong>${p.pad.label}</strong> and never drilled it. That is your first well: the <strong>discovery well</strong>.</p>
+      <p class="hint">${CONTRACTOR} bid it day work, <strong>not to exceed ${moneyK(DISCOVERY_NTE)}</strong> to casing point. The bank lends nothing until oil is flowing.</p>`, [
+      { label: `Go to ${p.pad.label}`, primary: true, onClick: () => this.selectPad(p.pad.id) },
+    ]);
   }
 
   private toggleSurvey(): void {
@@ -261,16 +340,22 @@ export class Game {
   }
 
   private shootSeismic(): void {
-    post(this.book, this.hours, "seismic", "3D seismic survey", -COSTS.seismic);
+    if (this.c.k.seismic || this.mode !== "explore" || !this.sheet.classList.contains("show")) return;
+    if (headroom(this.c) < COSTS.seismic) {
+      this.toast("The bank won't pay for seismic. Not enough cash and credit.", "bad");
+      return;
+    }
+    post(this.c.book, this.c.hours, "seismic", "3D seismic survey", -COSTS.seismic);
     this.refreshStats();
     this.hideCard();
     this.toast("The seismic crew is on the lease.");
     this.surveyOn = false;
     this.world.showSurvey(false);
     this.world.overview(1.2);
+    advance(this.c, 24 * 6);
     this.world.shootSeismic(() => {
-      this.k.seismic = true;
-      this.world.paintSurvey(this.seed, this.k);
+      this.c.k.seismic = true;
+      this.world.paintSurvey(this.seed, this.c.k);
       this.surveyOn = true;
       this.world.showSurvey(true);
       this.sound.good();
@@ -278,54 +363,69 @@ export class Game {
       if (this.selected) this.selectPad(this.selected);
       else this.enterExplore();
     });
-    this.hours += 24 * 6;
   }
 
   private tapWorld(x: number, y: number): void {
     if (this.mode !== "explore" && this.mode !== "plan") return;
+    if (this.overlay) return;
     const id = this.world.pickPad(x, y);
     if (id) this.selectPad(id);
   }
 
   private selectPad(id: string): void {
     if (this.mode !== "explore" && this.mode !== "plan") return;
+    if (this.overlay) return;
     this.mode = "explore";
     this.selected = id;
     this.world.select(id);
     this.world.showPlan(null);
     const pad = PADS.find((p) => p.id === id)!;
     this.world.focus(toWorldX(pad.x), toWorldZ(pad.y), 16, 10);
-    const well = this.wells.find((w) => w.pad === id);
-    if (well) {
-      if (well.status === "producing") {
-        const q = rateAt(well.ip, this.hours - well.onlineHour);
-        const cum = barrelsBetween(well.ip, 0, this.hours - well.onlineHour);
-        this.card(well.name, `On pump. <strong>${Math.round(q)} barrels a day</strong>, ${Math.round(cum).toLocaleString("en-US")} barrels so far. Started at ${well.ip} a day. ${ft(well.lateralFt)} of lateral, ${Math.round((100 * well.payFt) / Math.max(1, well.lateralFt))}% of it in the pay. Cost ${money(well.cost)}.`, [
-          { label: "Back to the lease", onClick: () => this.enterExplore() },
-        ]);
-      } else {
-        this.card(well.name, `Plugged and abandoned. ${money(well.cost)} in the ground and nothing to show for it but a marker post. Its logs still tell the company where the pay lies nearby.`, [
-          { label: "Back to the lease", onClick: () => this.enterExplore() },
-        ]);
-      }
-      return;
+    const well = this.c.wells.find((w) => w.pad === id);
+    if (well) return this.screen(() => this.wellCard(well));
+    const disc = onDiscovery(this.c);
+    const back = { label: "Back", onClick: () => { this.world.overview(); this.enterExplore(); } };
+    if (disc && id !== this.c.prospect.pad.id) {
+      const p = this.c.prospect.pad;
+      return this.screen(() => this.card(pad.label, `Staked for later. The bank won't lend a dime until something is pumping, so the discovery well on <strong>${p.label}</strong> comes first.`, [
+        { label: `Go to ${p.label}`, primary: true, onClick: () => this.selectPad(p.id) },
+        back,
+      ]));
     }
     const g = ground(this.seed);
-    const top = prognosedTop(g, this.k, pad.x, pad.y);
-    const q = prognosedQuality(g, this.k, pad.x, pad.y);
-    const near = [...OFFSETS].sort((a, b) => Math.hypot(a.x - pad.x, a.y - pad.y) - Math.hypot(b.x - pad.x, b.y - pad.y))[0]!;
-    const unc = this.k.seismic ? "± 15 ft" : "± 45 ft";
-    const body = `
+    const top = prognosedTop(g, this.c.k, pad.x, pad.y);
+    const q = prognosedQuality(g, this.c.k, pad.x, pad.y);
+    const near = nearestOffset(pad.x, pad.y);
+    const unc = disc ? "± 5 ft" : this.c.k.seismic ? "± 15 ft" : "± 45 ft";
+    this.screen(() => this.card(pad.label, `
       <dl class="facts">
         <div><dt>Wolfcamp A</dt><dd>${ft(top)} <small>${unc}</small></dd></div>
-        <div><dt>Rock under the pad</dt><dd>${this.k.seismic ? qualityWord(q) : "Unknown"}</dd></div>
+        <div><dt>Rock under the pad</dt><dd>${this.c.k.seismic ? qualityWord(q) : disc ? "Promising" : "Unknown"}</dd></div>
         <div><dt>Nearest offset</dt><dd>${near.name} <small>${near.operator}, ${near.year}</small></dd></div>
       </dl>
-      <p class="hint">${this.k.seismic ? "Steer the lateral through the warm colours on the survey map." : "Without seismic the map is a guess drawn between three old wells."}</p>`;
-    this.card(pad.label, body, [
-      { label: "Plan a well here", primary: true, onClick: () => this.enterPlan(pad) },
-      { label: "Back", onClick: () => { this.world.overview(); this.enterExplore(); } },
-    ]);
+      <p class="hint">${disc ? "The 2D line ties the top of the pay to within a few feet along the prospect. Off the line, the map is a guess drawn between three old wells." : this.c.k.seismic ? "Steer the lateral through the warm colours on the survey map." : "Without seismic the map is a guess drawn between three old wells."}</p>`, [
+      { label: disc ? "Plan the discovery well" : "Plan a well here", primary: true, onClick: () => this.enterPlan(pad) },
+      back,
+    ]));
+  }
+
+  private wellCard(w: WellRecord): void {
+    const back = { label: "Back to the lease", onClick: () => { this.world.overview(); this.enterExplore(); } };
+    if (w.status === "plugged") {
+      return this.card(w.name, `Plugged and abandoned. ${money(w.cost)} in the ground and nothing to show for it but a marker post. Its logs still tell the company where the pay lies nearby.`, [back]);
+    }
+    if (w.status === "sold") {
+      return this.card(w.name, `Sold for ${money(w.soldFor ?? 0)}. It pumps for someone else now.`, [back]);
+    }
+    const q = rateAt(w.ip, this.c.hours - w.onlineHour);
+    const cum = wellBarrels(this.c, w);
+    this.card(w.name, `
+      <dl class="facts">
+        <div><dt>Now</dt><dd>${num(q)} <small>BOPD</small></dd></div>
+        <div><dt>Started at</dt><dd>${w.ip} <small>BOPD</small></dd></div>
+        <div><dt>Made so far</dt><dd>${num(cum)} <small>bbl</small></dd></div>
+      </dl>
+      <p class="hint">${ft(w.lateralFt)} of lateral, ${Math.round((100 * w.payFt) / Math.max(1, w.lateralFt))}% of it in the pay. Cost ${money(w.cost)}. Worth about ${moneyK(pv10(w.ip, price(this.c), this.c.hours - w.onlineHour))} today (PV10).</p>`, [back]);
   }
 
   // ── Plan
@@ -333,83 +433,86 @@ export class Game {
   private enterPlan(pad: PadSite): void {
     this.mode = "plan";
     this.selected = pad.id;
-    // Start pointed at the longest, richest line the company can see.
-    const g = ground(this.seed);
-    let best = -1;
-    for (let a = 0; a < 360; a += 15) {
-      const reach = Math.min(MAX_LATERAL_FT, maxLateralReach(pad.x, pad.y, a) - PLAN_RADIUS);
-      if (reach < 1500) continue;
-      let s = 0;
-      for (let h = PLAN_RADIUS; h < PLAN_RADIUS + reach; h += 250) {
-        const r = (a * Math.PI) / 180;
-        s += prognosedQuality(g, this.k, pad.x + Math.sin(r) * h, pad.y + Math.cos(r) * h);
-      }
-      if (s > best) {
-        best = s;
-        this.azi = a;
-      }
-    }
+    this.azi = bestAzimuth(this.c, pad);
     if (!this.surveyOn) this.toggleSurvey();
-    this.renderPlanCard();
+    this.screen(() => this.renderPlanCard());
     const a = (this.azi * Math.PI) / 180, mid = (PLAN_RADIUS + (this.plan?.reach ?? 3000)) / 2;
     const span = (PLAN_RADIUS + (this.plan?.reach ?? 3000)) / 100;
     this.world.focus(toWorldX(pad.x + Math.sin(a) * mid), toWorldZ(pad.y + Math.cos(a) * mid), span / 2 + 6, span / 3 + 6);
   }
 
-  private planDial: Dial | null = null;
-
   private renderPlanCard(): void {
     const pad = PADS.find((p) => p.id === this.selected)!;
     const g = ground(this.seed);
-    this.plan = makePlan(g, this.k, pad, this.azi);
+    const disc = onDiscovery(this.c);
+    this.plan = makePlan(g, this.c.k, pad, this.azi);
     this.world.showPlan(this.plan);
     const extra = el("div", "planner");
     const dial = new Dial(["N", "E", "S", "W"], this.azi, 15, `${this.azi}°`);
     dial.hub.disabled = true;
+    if (disc) dial.root.classList.add("locked");
     dial.onDetent = () => this.sound.click();
     dial.onChange = (a) => {
       this.azi = a;
       dial.hub.textContent = `${a}°`;
-      this.plan = makePlan(g, this.k, pad, a);
+      this.plan = makePlan(g, this.c.k, pad, a);
       this.world.showPlan(this.plan);
       paint();
     };
-    this.planDial = dial;
     const info = el("div", "planinfo");
     const strip = el("div", "qstrip");
-    extra.append(dial.root, info);
+    const budget = el("div", "afe");
+    const top = el("div", "plantop");
+    top.append(dial.root, info);
+    extra.append(top, budget);
     const paint = () => {
       const p = this.plan!;
       const cells: number[] = [];
       for (let i = 0; i < 16; i++) {
         const h = PLAN_RADIUS + (p.reach * (i + 0.5)) / 16;
         const [x, y] = planXY(p, h, 0);
-        cells.push(prognosedQuality(g, this.k, x, y) * (prognosedThickness(g, this.k, x, y) / 44));
+        cells.push(prognosedQuality(g, this.c.k, x, y) * (prognosedThickness(g, this.c.k, x, y) / 44));
       }
-      strip.innerHTML = cells.map((v) => `<i style="background:${this.k.seismic ? rampCss(v) : "rgba(243,233,214,0.14)"}"></i>`).join("");
+      const known = this.c.k.seismic || disc;
+      strip.innerHTML = cells.map((v) => `<i style="background:${known ? rampCss(v) : "rgba(243,233,214,0.14)"}"></i>`).join("");
       const avg = cells.reduce((a, b) => a + b, 0) / cells.length;
-      const word = this.k.seismic ? qualityWord(avg) : "No seismic";
-      const estDays = (60 + 26 + p.reach / 80 + 10) / 24;
-      const drillCost = estDays * 24 * COSTS.spreadPerHour + 2 * COSTS.bit + 70_000;
-      const afe = COSTS.moveIn + drillCost + COSTS.casing + COSTS.completion;
-      const short = p.reach < 1600;
+      const word = this.c.k.seismic ? qualityWord(avg) : disc ? "Promising (2D line)" : "No seismic";
       info.innerHTML = `
         <dl class="facts tight">
-          <div><dt>Lateral</dt><dd>${ft(p.reach)}${p.reach >= MAX_LATERAL_FT - 1 ? "" : ` <small>to the setback</small>`}</dd></div>
+          <div><dt>Lateral</dt><dd>${ft(p.reach)}${p.reach >= MAX_LATERAL_FT - 1 ? "" : ` <small>to setback</small>`}</dd></div>
           <div><dt>Land at</dt><dd>${ft(p.landTvd)} <small>TVD</small></dd></div>
           <div><dt>Kick off</dt><dd>${ft(p.kop)}</dd></div>
-          <div><dt>AFE</dt><dd>${moneyK(afe)} <small>est.</small></dd></div>
+          <div><dt>Azimuth</dt><dd>${String(this.azi).padStart(3, "0")}°</dd></div>
         </dl>
         <div class="qlabel"><span>Rock along the lateral</span><b>${word}</b></div>`;
       info.appendChild(strip);
-      if (short) info.insertAdjacentHTML("beforeend", `<p class="warn">Short lateral: the lease line is close this way.</p>`);
+      if (p.reach < 1600) info.insertAdjacentHTML("beforeend", `<p class="warn">Short lateral: the lease line is close this way.</p>`);
+      const a = afe(this.c, p);
+      const have = headroom(this.c);
+      const ok = canFund(this.c, a) && p.reach >= 600;
+      budget.innerHTML = disc
+        ? `<table class="costs compact">
+            <tr><td>Dry hole, estimated <small>move-in, ~${a.days.toFixed(0)} days of drilling, casing</small></td><td>${moneyK(a.moveIn + a.drilling + a.casing)}</td></tr>
+            <tr class="good"><td>The most you pay <small>${CONTRACTOR} carries anything over</small></td><td>${moneyK(DISCOVERY_NTE)}</td></tr>
+            <tr><td>Completion <small>if it finds oil</small></td><td>${moneyK(a.completion)}</td></tr>
+            <tr class="total"><td>Cash on hand</td><td>${moneyK(cash(this.c.book))}</td></tr>
+          </table>`
+        : `<table class="costs compact">
+            <tr><td>Dry hole <small>move-in, ~${a.days.toFixed(1)} days${a.basis === "track record" ? " at your pace" : ""}, casing</small></td><td>${moneyK(a.dryHole)}</td></tr>
+            <tr><td>Completion <small>if it finds oil; the bank lends against it</small></td><td>${moneyK(a.completion)}</td></tr>
+            <tr class="total${ok ? "" : " bad"}"><td>Cash + credit</td><td>${moneyK(have)}</td></tr>
+          </table>
+          <p class="${ok ? "hint small" : "warn"}">${ok ? `The bank funds the dry hole. Every extra day on the well costs about ${moneyK(COSTS.spreadPerHour * 24)}; run past the line and it calls the note.` : `The bank won't fund it: ${moneyK(a.dryHole - have)} short.`}</p>`;
       const go = this.sheet.querySelector<HTMLButtonElement>(".btn.primary");
-      if (go) go.disabled = p.reach < 600 || cash(this.book) < MIN_TO_SPUD;
+      if (go) go.disabled = !ok;
     };
-    this.card(`Plan · ${pad.label}`, `Turn the dial to aim the lateral. It kicks off near ${ft(this.plan.kop)}, curves through ninety degrees and runs out along the line on the map.`, [
+    const lede = disc
+      ? `The 2D line sets the azimuth. It kicks off near ${ft(this.plan.kop)}, curves through ninety degrees and lands in the pay.`
+      : `Turn the dial to aim the lateral. It kicks off near ${ft(this.plan.kop)}, curves through ninety degrees and runs out along the line.`;
+    this.card(`Plan · ${pad.label}`, lede, [
       { label: "Rig up and spud", note: money(COSTS.moveIn), primary: true, onClick: () => this.rigUp() },
       { label: "Back", onClick: () => this.selectPad(pad.id) },
-    ], extra);
+    ], extra, { tall: true });
     paint();
   }
 
@@ -419,14 +522,14 @@ export class Game {
     if (!this.plan) return;
     this.mode = "rigup";
     const plan = this.plan;
-    post(this.book, this.hours, "move-in", `${plan.pad.label}: road, pad and rig move`, -COSTS.moveIn);
-    this.hours += 24 * 4;
+    this.op = spud(this.c, plan);
+    advance(this.c, 24 * 4);
     this.refreshStats();
     this.world.showPlan(null);
     this.world.showSurvey(false);
     this.surveyOn = false;
     this.world.select(null);
-    this.card("Moving in", "Dozers are cutting the lease road and building the pad. The rig follows on three trucks.", []);
+    this.screen(() => this.card("Moving in", "Dozers are cutting the lease road and building the pad. The rig follows on three trucks.", []));
     const p = this.world.pads.get(plan.pad.id)!;
     this.world.focus(p.x, p.z, 13, 9, 1.4);
     this.world.buildRoad(plan.pad.id, 2.6, () => {
@@ -442,50 +545,68 @@ export class Game {
   // ── Drill
 
   private startDrilling(): void {
-    if (!this.plan) return;
+    if (!this.plan || !this.op) return;
     this.mode = "drill";
     this.hideCard();
     this.ui.classList.add("drilling");
     this.drill = startDrill(this.seed, this.plan);
-    this.chargedDrill = totalCost(this.drill);
-    post(this.book, this.hours, "drilling", "Drilling", -this.chargedDrill);
-    const name = WELL_NAMES[this.wells.length] ?? `Caprock Draw No. ${this.wells.length + 1}H`;
-    this.dh.start(this.drill, name, {
+    this.warnedRoom = false;
+    chargeDrilling(this.c, this.op, this.drill);
+    const op = this.op;
+    this.dh.start(this.drill, op.name, op.discovery ? DISCOVERY_MIN_LATERAL : 0, {
       trip: () => { if (this.drill) { tripForBit(this.drill); this.sound.clunk(); this.toast("Tripping out for a new bit."); } },
-      td: () => { if (this.drill && this.drill.landed) callTD(this.drill, "You called TD."); },
+      td: () => {
+        const d = this.drill;
+        if (!d || !d.landed) return;
+        if (op.discovery && d.lateralFt < DISCOVERY_MIN_LATERAL) return;
+        callTD(d, "You called TD.");
+      },
     });
-    const cut = this.world.openSection(this.seed, this.k, this.plan, () => {
-      if (this.drillIntro && !this.autopilot) {
-        this.dh.intro(() => { this.drillIntro = false; });
-      }
+    const training = op.discovery && !this.autopilot;
+    this.sectionOpening = true;
+    const cut = this.world.openSection(this.seed, this.c.k, this.plan, () => {
+      this.sectionOpening = false;
+      if (training) this.note("spud", `<b>Make hole.</b> Every rock has a sweet spot for weight on bit and rotary. Raise both until the ROP stops climbing; if <b>Vibration</b> rises, back off a notch.`);
     });
     this.dh.setSection(cut.labelAnchors);
   }
 
+  /** Offer a field note on the discovery well (pauses the clock while it is open). */
+  private note(id: string, html: string): void {
+    if (!this.op?.discovery || this.autopilot) return;
+    this.tutor.offer(id, html);
+  }
+
   private drillFrame(dt: number): void {
     const d = this.drill!;
-    const paused = this.dh.paused;
+    const op = this.op!;
+    const paused = this.tutor.open || this.dh.paused || this.overlay || this.sectionOpening;
+    this.ui.classList.toggle("noting", this.tutor.open);
     if (!paused && this.world.section) {
       const gameDt = dt * timeScale(d) * this.speed;
       const n = Math.ceil(gameDt / 0.08);
       for (let i = 0; i < n && d.status !== "td"; i++) {
-        if (this.autopilot) autoDrive(d, this.k, { tdAt: 2400 });
-        step(d, this.k, gameDt / n);
+        if (this.autopilot) autoDrive(d, this.c.k, { tdAt: Math.max(2400, op.discovery ? DISCOVERY_MIN_LATERAL : 0) });
+        step(d, this.c.k, gameDt / n);
       }
-      // Money flows both ways while the rig runs.
-      const c = totalCost(d);
-      post(this.book, this.hours, "drilling", "Drilling", -(c - this.chargedDrill));
-      this.chargedDrill = c;
-      this.advanceClock(gameDt);
-      if (cash(this.book) < -CREDIT_LINE && d.status !== "td") {
-        callTD(d, "The bank called the note: the credit line was spent.");
+      advance(this.c, gameDt);
+      chargeDrilling(this.c, op, d);
+      const room = bankRoom(this.c, op);
+      if (room < 0 && d.status !== "td") {
+        op.calledByBank = true;
+        callTD(d, "The bank called the note: the money ran past the line.");
         this.toast("The bank has called the note. TD.", "bad");
+        this.sound.alarm();
+      } else if (room < 250_000 && !this.warnedRoom && d.status !== "td") {
+        this.warnedRoom = true;
+        this.toast(`The bank's line is nearly drawn: ${moneyK(room)} left before it calls the note.`, "warn");
         this.sound.alarm();
       }
       for (const ev of d.events) this.drillEvent(ev, d);
       d.events.length = 0;
+      this.trainingNotes(d);
     }
-    this.dh.frame(d, dt, this.hours, cash(this.book));
+    this.dh.frame(d, dt, cash(this.c.book), COSTS.moveIn + op.charged, overCap(op, d), bankRoom(this.c, op));
     this.world.insets = this.dh.insets();
     const phase = phaseOf(d);
     this.world.followBit(d, phase, dt, this.dh.surface);
@@ -493,6 +614,27 @@ export class Game {
     const onBottom = d.status === "drilling" && d.wob >= 0.03 && d.wear < 1;
     this.sound.rig(true, d.status === "drilling" ? (d.slide ? 0.15 : d.rpm) : 0.3, d.wob, d.stress, d.slide, onBottom);
     if (d.status === "td" && !paused) this.finishDrilling();
+  }
+
+  /** The discovery well's field notes, each at the moment it matters. */
+  private trainingNotes(d: Drill): void {
+    if (!this.op?.discovery || this.tutor.open) return;
+    const f = FORMATIONS[d.formation]!;
+    const nf = FORMATIONS[d.formation + 1];
+    // Every note that applies right now, most urgent first; the first one not yet shown is offered.
+    const notes: [boolean, string, string][] = [
+      [!!nf && d.formation + 1 <= PAY && nf.top - d.tvd < 650 && nf.top - d.tvd > 0 && (d.mwTarget < nf.pore || d.mwTarget > nf.frac), "mud",
+        `<b>Mud weight.</b> Keep the white needle inside the green window. The gold bar under the scale is the <em>next</em> rock's window: the ${nf?.name} wants ${nf?.pore.toFixed(1)}–${nf?.frac.toFixed(1)} ppg. Mud takes time to change, so set it now with <b>+</b>.`],
+      [d.kick > 0.3, "kick", `<b>The well is flowing.</b> The mud is lighter than the rock's pore pressure. Weight up with <b>+</b> past ${f.pore.toFixed(1)} ppg, fast, or it becomes a kick: days and six figures.`],
+      [d.wear >= 0.62, "wear", `<b>Bit wear.</b> A dull bit drills slowly. A trip for a new one costs hours of rig time at ${money(COSTS.spreadPerHour)} an hour, so run it to about 90% and then <b>Trip for bit</b>.`],
+      [phaseOf(d) !== "lateral" && d.md > d.plan.kop - 320 && d.inc < 3, "kop", `<b>Kick-off.</b> The mud motor has a bend in it. It steers only while <em>sliding</em>: the string stops turning and the bit drills toward the toolface. Set the dial to <b>HS</b> (high side) and tap the hub to slide. Rotate to hold the angle.`],
+      [!d.landed && d.inc > 18, "curve", `<b>Surveys.</b> The MWD tool behind the bit reads <b>Inc</b>, the angle from vertical (90° is flat), and <b>Azi</b>, the compass heading. Ride the dashed plan: behind it, slide high side; ahead of it, rotate.`],
+      [d.landed && d.inPay && d.lateralFt > 40, "land", `<b>Landed.</b> Now geosteer. The gamma strip reads cool (left) in clean pay and hot in shale. A slide <b>HS</b> climbs, <b>LS</b> drops; make small corrections, then rotate. The program wants ${ft(DISCOVERY_MIN_LATERAL)} of lateral.`],
+      [d.landed && !d.inPay && d.lateralFt > 60, "out", `<b>Out of the pay.</b> The call says which way: out the top, slide <b>LS</b> to drop; out the bottom, slide <b>HS</b> to climb. The solid gold band behind the bit is the pay as the hole logged it.`],
+      [d.lateralFt >= DISCOVERY_MIN_LATERAL, "td", `<b>The program's footage is in.</b> Every foot more adds oil; every hour more costs rig time. Run on to the setback, or <b>Call TD</b>.`],
+    ];
+    const next = notes.find(([applies, id]) => applies && !this.tutor.isDone(id));
+    if (next) this.note(next[1], next[2]);
   }
 
   private drillEvent(ev: DrillEvent, d: Drill): void {
@@ -530,9 +672,6 @@ export class Game {
         this.sound.bad();
         this.toast(ev.text, "warn");
         break;
-      case "setback":
-        this.toast(ev.text);
-        break;
       default:
         this.toast(ev.text);
     }
@@ -540,40 +679,62 @@ export class Game {
 
   private finishDrilling(): void {
     const d = this.drill!;
+    const op = this.op!;
     this.mode = "result";
+    this.tutor.close();
     this.sound.rig(false, 0, 0, 0, false, false);
-    post(this.book, this.hours, "casing", "Casing and cement", -COSTS.casing);
+    chargeDrilling(this.c, op, d);
+    caseWell(this.c, op, d);
     this.refreshStats();
     this.dh.stop();
     this.world.setShake(0);
-    // What the hole logged, the company now knows.
-    for (const l of d.logged) this.k.controls.push({ x: l.x, y: l.y, top: l.top });
     this.world.closeSection(() => {
       this.ui.classList.remove("drilling");
       const p = this.world.pads.get(d.plan.pad.id)!;
       this.world.focus(p.x, p.z, 13, 9, 1.2);
-      this.showResult(d);
+      this.screen(() => this.showResult(d, op));
+      if (wellIp(op, d) < 25) this.sound.bad();
+      else this.sound.good();
     });
   }
 
-  private showResult(d: Drill): void {
-    const ip = initialRate(d.effFt);
-    const price = oilPrice(this.seed, monthOf(this.hours));
-    const wellCost = COSTS.moveIn + totalCost(d) + COSTS.casing;
+  private showResult(d: Drill, op: Operation): void {
+    const ip = wellIp(op, d);
+    const earned = drilledIp(d);
+    const p = price(this.c);
+    const gross = COSTS.moveIn + totalCost(d) + COSTS.casing;
+    const paid = COSTS.moveIn + op.charged + COSTS.casing;
     const pct = Math.round((100 * d.payFt) / Math.max(1, d.lateralFt));
-    const firstYear = barrelsBetween(ip, 0, 8760) * netback(price);
-    const value = pv10(ip, price);
+    const firstYear = barrelsBetween(ip, 0, 8760) * netback(p);
+    const value = pv10(ip, p);
     const dry = ip < 25;
-    const verdict = dry ? "A dry hole" : ip < 120 ? "A marginal well" : ip < 300 ? "A good well" : "A gusher, by Wolfcamp standards";
-    const rows = [
+    const verdict = op.discovery ? "A discovery" : dry ? "A dry hole" : ip < 120 ? "A marginal well" : ip < 300 ? "A good well" : "A gusher, by Wolfcamp standards";
+    const rows: [string, number, string?][] = [
       ["Move-in, road and pad", COSTS.moveIn],
-      ["Rig time", d.costs.spread],
+      ["Rig time", d.costs.spread, `${(d.hours / 24).toFixed(1)} days`],
       [`Bits (${d.bits})`, d.costs.bits],
       ["Mud", d.costs.mud],
       ["Trouble", d.costs.trouble],
       ["Casing and cement", COSTS.casing],
-    ] as const;
-    const table = `<table class="costs">${rows.map(([k, v]) => `<tr${k === "Trouble" && v > 0 ? ' class="bad"' : ""}><td>${k}</td><td>${money(v)}</td></tr>`).join("")}<tr class="total"><td>The well so far</td><td>${money(wellCost)}</td></tr></table>`;
+    ];
+    if (gross > paid) rows.push([`${CONTRACTOR} carries`, -(gross - paid), "contract cap"]);
+    const table = `<table class="costs">${rows.map(([k, v, s]) => `<tr${k === "Trouble" && v > 0 ? ' class="bad"' : v < 0 ? ' class="good"' : ""}><td>${k}${s ? ` <small>${s}</small>` : ""}</td><td>${money(v)}</td></tr>`).join("")}<tr class="total"><td>The well so far</td><td>${money(paid)}</td></tr></table>`;
+    const fundable = canComplete(this.c, op, d);
+    // Months for the completion to pay for itself out of the oil.
+    let payback = Infinity;
+    for (let m = 1; m <= 120; m++) if (barrelsBetween(ip, 0, m * 730) * netback(p) >= COSTS.completion) { payback = m; break; }
+    const lesson = op.discovery
+      ? earned < DISCOVERY_TEST_IP
+        ? `<p class="note">The acid job broke into the fractures the 2D line showed, and the well tests at <strong>${ip} BOPD</strong>. The lateral itself earned about ${earned}. All of it in the heart of the pay, it would have made about <strong>${potentialIp(d)}</strong>. On your own wells there is no acid-job floor: the oil comes from the footage in the pay.</p>`
+        : `<p class="note">Rate comes from feet in the pay. ${pct}% of this lateral was in it${pct < 90 ? `; all of it, and this well would have made about <strong>${potentialIp(d)}</strong>` : ": that is how it's done"}.</p>`
+      : "";
+    const decide = dry
+      ? `<p class="hint">No oil worth the pipe. Plugging it is the only sensible thing.</p>`
+      : `<div class="decide">
+          <div><b>Complete</b><span>−${moneyK(COSTS.completion)} now. About <strong>${moneyK(firstYear)}</strong> net in the first year, worth <strong>${moneyK(value)}</strong> over ten (PV10) at $${p.toFixed(2)} oil. ${payback === Infinity ? "It never pays the completion back." : `Pays the completion back in ${months(payback).replace("about ", "~")}.`}</span></div>
+          ${op.discovery ? "" : `<div><b>Plug</b><span>−${moneyK(COSTS.plugAndAbandon)}, and nothing back but the logs.</span></div>`}
+        </div>
+        ${op.discovery ? "" : `<p class="money-line">${fundsLine(this.c)}${fundable ? "" : ` <b class="neg">The bank won't fund the completion.</b>`}</p>`}`;
     const body = `
       <p class="lede">${d.tdReason} TD at ${ft(d.md)} measured depth, ${(d.hours / 24).toFixed(1)} days on the well.</p>
       <dl class="facts">
@@ -581,97 +742,280 @@ export class Game {
         <div><dt>In the pay</dt><dd>${ft(d.payFt)} <small>${pct}%</small></dd></div>
         <div><dt>Initial rate</dt><dd class="big">${ip} <small>BOPD</small></dd></div>
       </dl>
-      ${table}
-      <p class="hint">${dry ? "No oil worth the pipe. Plugging it is the only sensible thing." : `Completing costs ${money(COSTS.completion)}. At $${price.toFixed(2)} a barrel this well would net about <strong>${moneyK(firstYear)}</strong> in its first year, and is worth about <strong>${moneyK(value)}</strong> over ten (PV10).`}</p>`;
-    this.wellCost = wellCost;
+      ${lesson}
+      ${decide}
+      ${table}`;
     this.card(verdict, body, dry
       ? [{ label: "Plug and abandon", note: money(COSTS.plugAndAbandon), primary: true, onClick: () => this.complete(false) }]
       : [
-          { label: "Complete and put on pump", note: money(COSTS.completion), primary: true, onClick: () => this.complete(true) },
-          { label: "Plug and abandon", note: money(COSTS.plugAndAbandon), onClick: () => this.complete(false) },
-        ]);
-    if (dry) this.sound.bad();
-    else this.sound.good();
+          { label: "Complete and put on pump", note: money(COSTS.completion), primary: true, disabled: !fundable, onClick: () => this.complete(true) },
+          ...(op.discovery ? [] : [{ label: "Plug and abandon", note: money(COSTS.plugAndAbandon), onClick: () => this.complete(false) }]),
+        ], undefined, { tall: true });
   }
 
-  private wellCost = 0;
-
   private complete(producing: boolean): void {
-    const d = this.drill!;
+    if (!this.drill || !this.op || this.mode !== "result") return;
+    const d = this.drill;
+    const op = this.op;
     this.mode = "production";
-    const name = WELL_NAMES[this.wells.length] ?? `Caprock Draw No. ${this.wells.length + 1}H`;
-    const ip = producing ? initialRate(d.effFt) : 0;
-    const cost = this.wellCost + (producing ? COSTS.completion : COSTS.plugAndAbandon);
-    post(this.book, this.hours, producing ? "completion" : "abandonment", `${name}: ${producing ? "completion" : "plug and abandon"}`, -(producing ? COSTS.completion : COSTS.plugAndAbandon));
-    this.hours += 24 * (producing ? 10 : 3);
-    this.wells.push({ pad: d.plan.pad.id, name, azi: d.plan.azi, ip, onlineHour: this.hours, status: producing ? "producing" : "plugged", cost, payFt: d.payFt, lateralFt: d.lateralFt });
+    const w = finishWell(this.c, op, d, producing);
     this.drill = null;
+    this.op = null;
     this.refreshStats();
     this.hideCard();
     this.world.finishWell(d.plan.pad.id, producing, () => {
       if (!producing) {
-        this.card("Plugged", `${name} is cemented and capped. ${money(cost)} spent. What it logged stays with the company: the next prognosis near ${d.plan.pad.label} is better for it.`, [
+        this.screen(() => this.card("Plugged", `${w.name} is cemented and capped. ${money(w.cost)} spent. What it logged stays with the company: the next prognosis near ${d.plan.pad.label} is better for it.`, [
           { label: "Back to the lease", primary: true, onClick: () => { this.world.overview(); this.enterExplore(); } },
-        ]);
+        ]));
         return;
       }
       this.sound.good();
       this.world.showField(d.plan.pad.id);
-      this.card("First oil", `${name} is on pump at <strong>${ip} barrels a day</strong>. The pumper's truck makes its rounds; the tankers start calling at the battery.`);
+      this.screen(() => this.card("First oil", `${w.name} is on pump at <strong>${w.ip} barrels a day</strong>. The pumper's truck makes its rounds; the tankers start calling at the battery.`));
       this.world.tankerRun();
-      this.wait(24 * 61, () => {
-        this.card("Two months on", `${name} has made ${Math.round(barrelsBetween(ip, 0, this.hours - this.wells[this.wells.length - 1]!.onlineHour)).toLocaleString("en-US")} barrels. The field's revenue goes into the account as it comes.`, [
-          { label: "Back to the lease", primary: true, onClick: () => { this.world.overview(); this.enterExplore(); } },
-        ]);
-      });
+      this.wait(24 * 61, () => this.screen(() => (w.discovery ? this.graduationCard(w) : this.twoMonthsCard(w))));
     });
+  }
+
+  private twoMonthsCard(w: WellRecord): void {
+    this.card("Two months on", `${w.name} has made ${num(wellBarrels(this.c, w))} barrels. The oil money goes into the account as it is sold, and the bank's line grows with the reserves.
+      <p class="money-line">${fundsLine(this.c)}</p>`, [
+      { label: "Back to the lease", primary: true, onClick: () => { this.world.overview(); this.enterExplore(); } },
+    ]);
+  }
+
+  /** The end of the discovery well: what the company has now, and what changes. */
+  private graduationCard(w: WellRecord): void {
+    const line = creditLine(this.c);
+    this.card("The discovery is paying", `
+      ${w.name} has made ${num(wellBarrels(this.c, w))} barrels in two months, and the bank has seen it.
+      <dl class="facts">
+        <div><dt>Cash</dt><dd>${moneyK(cash(this.c.book))}</dd></div>
+        <div><dt>Credit line</dt><dd>${moneyK(line)}</dd></div>
+        <div><dt>Oil a month</dt><dd>${moneyK(monthlyCashFlow(this.c))} <small>net</small></dd></div>
+      </dl>
+      <p>The bank lends against producing reserves: a <strong>borrowing base</strong> of half the well's PV10. It grows with every good well, and shrinks as wells decline or the price falls.</p>
+      <p class="hint">From here the wells are yours. No contract cap, no acid-job floor. The bank funds a well only when cash and credit cover its dry-hole cost, charges ${(11.5).toFixed(1)}% on what you draw, and calls the note if a well runs past the line.</p>`, [
+      { label: "Back to the lease", primary: true, onClick: () => { this.world.overview(); this.enterExplore(); } },
+    ], undefined, { tall: true });
   }
 
   /** Let time pass on the lease (pumps pumping, cash coming in), quickly. */
   private wait(hours: number, done?: () => void): void {
     this.mode = "production";
-    if (!done) this.card("Pumping", "The wells pump. The tankers come and go.", []);
+    if (!done) this.screen(() => this.card("Pumping", "The wells pump. The tankers come and go.", []));
     this.ffwd = { left: hours, total: hours, done: done ?? (() => this.enterExplore()) };
   }
 
-  private advanceClock(dh: number): void {
-    const h0 = this.hours, h1 = h0 + dh;
-    let income = 0;
-    for (const w of this.wells) {
-      if (w.status !== "producing") continue;
-      income += barrelsBetween(w.ip, h0 - w.onlineHour, h1 - w.onlineHour) * netback(oilPrice(this.seed, monthOf(h0)));
-    }
-    if (income) post(this.book, h0, "oil sales", "Oil sales", income);
-    this.hours = h1;
+  // ── The bank
+
+  private thinCard(s: Extract<Standing, { kind: "thin" }>): void {
+    this.card("The account is thin", `
+      The bank wants the next well's dry-hole cost covered before it will fund a spud.
+      <dl class="facts">
+        <div><dt>Cash + credit</dt><dd>${moneyK(s.have)}</dd></div>
+        <div><dt>Next well needs</dt><dd>${moneyK(s.need)}</dd></div>
+        <div><dt>Oil a month</dt><dd>${moneyK(s.monthly)} <small>net</small></dd></div>
+      </dl>
+      <p class="hint">At today's price the wells get you there in <strong>${months(s.months)}</strong>.${s.months > 36 ? " Selling a well raises cash now, at seventy cents on the dollar." : ""}</p>`,
+      [
+        { label: "Let the wells pump", note: "three months", primary: s.months <= 60, onClick: () => this.wait(24 * 91) },
+        ...(producing(this.c).length ? [{ label: "Sell a well", onClick: () => this.saleCard(() => this.enterExplore()) }] : []),
+        { label: "Close the company", primary: s.months > 60, onClick: () => this.confirmClose() },
+      ], undefined, { tall: true });
+  }
+
+  private deficientCard(s: Extract<Standing, { kind: "deficient" }>): void {
+    const left = Math.max(0, (s.cureBy - this.c.hours) / 24);
+    this.card("The bank wants its money", `
+      The loan is past the borrowing base: the bank lends ${moneyK(s.line)} against your reserves, and you owe ${moneyK(s.owe)}.
+      <dl class="facts">
+        <div><dt>Over the line</dt><dd class="neg">${moneyK(s.owe - s.line)}</dd></div>
+        <div><dt>Days to cure</dt><dd>${Math.ceil(left)}</dd></div>
+        <div><dt>Oil a month</dt><dd>${moneyK(s.monthly)} <small>net</small></dd></div>
+      </dl>
+      <p class="hint">Bring it inside the line by ${dateOf(s.cureBy)}, by pumping it down or selling a well, or the bank forecloses on the lease. No new wells until then.</p>`,
+      [
+        { label: "Pump it down", note: `${Math.ceil(left)} days`, primary: true, onClick: () => this.wait(Math.max(24, s.cureBy - this.c.hours)) },
+        ...(producing(this.c).length ? [{ label: "Sell a well", onClick: () => this.saleCard(() => this.enterExplore()) }] : []),
+        { label: "Close the company", onClick: () => this.confirmClose() },
+      ], undefined, { tall: true });
+  }
+
+  private saleCard(back: () => void): void {
+    const ws = producing(this.c);
+    this.screen(() => this.card("Sell a well", `In the bust a buyer pays about ${Math.round(SALE_FRACTION * 100)} cents on the PV10 dollar. The sale ends the well's oil money and takes its reserves out of the borrowing base.
+      <p class="money-line">${fundsLine(this.c)}</p>`, [
+      ...ws.map((w) => ({
+        label: `Sell ${w.name.replace("Caprock Draw 14 ", "")}`,
+        note: `${num(rateAt(w.ip, this.c.hours - w.onlineHour))} BOPD · ${moneyK(salePrice(this.c, w))}`,
+        onClick: () => {
+          const v = sellWell(this.c, w);
+          this.sound.cash();
+          this.toast(`${w.name} sold for ${moneyK(v)}.`, "good");
+          this.refreshStats();
+          back();
+        },
+      })),
+      { label: "Keep them", onClick: back },
+    ], undefined, { tall: true, stack: true }));
+  }
+
+  private confirmClose(): void {
+    const sale = producing(this.c).reduce((t, w) => t + salePrice(this.c, w), 0);
+    const net = cash(this.c.book) + sale;
+    const back = this.current;
+    this.screen(() => this.card("Close the company?", `Sell the wells for about ${moneyK(sale)}, pay off the bank and close the books. ${net >= 0 ? `About <strong>${moneyK(net)}</strong> would be left of the ${moneyK(START_CASH)} you started with.` : `The wells won't cover the loan: <strong>${moneyK(-net)}</strong> short. That is bankruptcy.`}`, [
+      { label: "Close the company", primary: true, onClick: () => this.closeCompany() },
+      { label: "Not yet", onClick: () => (back ? this.screen(back) : this.enterExplore()) },
+    ]));
+  }
+
+  /** The wells can never pay for another well: sell out, settle with the bank, and close the books. */
+  private strandedEnd(s: Extract<Standing, { kind: "stranded" }>): void {
+    for (const w of producing(this.c)) sellWell(this.c, w);
+    this.refreshStats();
+    const left = cash(this.c.book);
+    this.ending(left < 0 ? "broke" : "stranded", left < 0
+      ? `The wells can never pay for another well (it needs about ${moneyK(s.need)}; there is ${moneyK(s.have)}), and selling them doesn't cover the loan.`
+      : `The wells can never pay for another well, even at sixteen-dollar oil: it needs about ${moneyK(s.need)}, and there is ${moneyK(s.have)}.`);
+  }
+
+  private closeCompany(): void {
+    for (const w of producing(this.c)) sellWell(this.c, w);
+    this.refreshStats();
+    this.ending(cash(this.c.book) < 0 ? "broke" : "closed", cash(this.c.book) < 0 ? "The wells sold for less than the company owed." : "");
   }
 
   // ── Ends
 
-  private value(): number {
-    const price = oilPrice(this.seed, monthOf(this.hours));
-    return cash(this.book) + this.wells.reduce((s, w) => s + (w.status === "producing" ? pv10(w.ip, price, this.hours - w.onlineHour) : 0), 0);
-  }
-
-  private summary(): string {
-    const prod = this.wells.filter((w) => w.status === "producing").length;
-    return `${this.wells.length} well${this.wells.length === 1 ? "" : "s"} drilled, ${prod} producing at ${Math.round(this.production())} barrels a day. Cash ${money(cash(this.book))}; company value <strong>${moneyK(this.value())}</strong> (cash plus ten years of production at today's price, discounted). Started with $2.40M.`;
-  }
-
-  private endOfLease(): void {
+  private ending(kind: "drilled-up" | "broke" | "closed" | "stranded", reason = ""): void {
     this.mode = "over";
+    this.ffwd = null;
     this.world.overview();
-    this.card("The lease is drilled up", this.summary(), [
-      { label: "Start a new company", primary: true, onClick: () => location.reload() },
+    const s = summarize(this.c);
+    const gain = s.value - s.start;
+    const title = kind === "broke" ? "Bankrupt" : kind === "closed" ? "The company is closed" : kind === "stranded" ? "Out of the drilling business" : gain >= 0 ? "The lease is drilled up" : "Drilled up, and short";
+    const lede = kind === "broke"
+      ? `${reason} The bank takes the lease and the pumpjacks with it. ${dateOf(this.c.hours)}.`
+      : kind === "stranded"
+        ? `${reason} The wells are sold and the bank is paid: <strong>${moneyK(s.cash)}</strong> is left of the ${moneyK(s.start)} you started with.`
+        : kind === "closed"
+        ? `The wells are sold and the bank is paid. You walk away with <strong>${moneyK(s.cash)}</strong> of the ${moneyK(s.start)} you started with.`
+        : `Every pad is drilled. The company is worth <strong>${moneyK(s.value)}</strong> (cash plus ten years of production at today's price, discounted), against the ${moneyK(s.start)} it started with.`;
+    if (kind === "broke") this.sound.bad();
+    else this.sound.good();
+    const verdict = kind === "broke" ? "" : `<p class="verdict ${gain >= 0 ? "good" : "bad"}">${gain >= 0 ? `Up ${moneyK(gain)}: ${(s.value / s.start).toFixed(1)}× the opening capital.` : `Down ${moneyK(-gain)}.`}</p>`;
+    const factors = s.factors.length ? `<h3>What cost the company most</h3><ul class="factors">${s.factors.map((f) => `<li>${f}</li>`).join("")}</ul>` : "";
+    const wells = this.c.wells.length
+      ? `<h3>The wells</h3><table class="costs wells"><tr class="head"><td>Well</td><td>Days</td><td>In pay</td><td>IP</td><td>Cost</td></tr>${this.c.wells.map((w) => `<tr${w.status === "plugged" ? ' class="bad"' : ""}><td>${w.name.replace("Caprock Draw 14 ", "")}${w === s.best ? " <small>best</small>" : ""}<small>${w.status === "plugged" ? "plugged" : w.status === "sold" ? "sold" : w.discovery ? "discovery" : ""}</small></td><td>${w.days.toFixed(1)}</td><td>${Math.round((100 * w.payFt) / Math.max(1, w.lateralFt))}%</td><td>${w.ip}</td><td>${moneyK(w.cost)}</td></tr>`).join("")}</table>`
+      : "";
+    const body = `
+      <p class="lede">${lede}</p>
+      ${verdict}
+      <dl class="facts grid">
+        <div><dt>Time in business</dt><dd>${s.months < 1 ? "Under a month" : `${Math.round(s.months)} months`}</dd></div>
+        <div><dt>Wells drilled</dt><dd>${s.wells} <small>${s.good} good · ${s.marginal} marginal · ${s.plugged} plugged</small></dd></div>
+        <div><dt>Footage</dt><dd>${num(s.footage)} <small>ft</small></dd></div>
+        <div><dt>Oil produced</dt><dd>${num(s.barrels)} <small>bbl</small></dd></div>
+        <div><dt>Oil revenue</dt><dd>${moneyK(s.revenue)} <small>net</small></dd></div>
+        <div><dt>Spent</dt><dd>${moneyK(s.spent)}</dd></div>
+        <div><dt>In the pay</dt><dd>${s.lateral > 0 ? `${Math.round((100 * s.pay) / s.lateral)}%` : "—"} <small>of ${num(s.lateral)} ft</small></dd></div>
+        <div><dt>Interest paid</dt><dd>${moneyK(s.interest)}</dd></div>
+        <div><dt>${s.debt > 0 ? "Owed the bank" : "Cash"}</dt><dd${s.debt > 0 ? ' class="neg"' : ""}>${moneyK(s.debt > 0 ? s.debt : s.cash)}</dd></div>
+      </dl>
+      ${s.best ? `<p class="hint">Best well: <strong>${s.best.name}</strong>, ${num(wellBarrels(this.c, s.best))} barrels from a ${s.best.ip} BOPD start.</p>` : ""}
+      ${factors}
+      ${wells}`;
+    this.screen(() => this.card(title, body, [
+      { label: "Start a new company", primary: true, onClick: () => restart(false) },
+      { label: "Title screen", onClick: () => restart(true) },
+    ], undefined, { tall: true }));
+  }
+
+  // ── Menu and books
+
+  private openMenu(): void {
+    if (this.mode === "title" || this.mode === "rigup" || this.ffwd) return;
+    if (this.overlay) return this.closeOverlay();
+    this.underlay = this.current;
+    this.setOverlay(true);
+    this.renderMenu();
+  }
+
+  private renderMenu(): void {
+    const drilling = this.mode === "drill";
+    const over = this.mode === "over";
+    this.card("Menu", `${dateOf(this.c.hours)} · ${this.c.wells.length} well${this.c.wells.length === 1 ? "" : "s"} · company worth about ${moneyK(companyValue(this.c))}.`, [
+      { label: drilling ? "Back to the rig" : "Back", primary: true, onClick: () => this.closeOverlay() },
+      { label: "The books", onClick: () => this.renderBooks(true) },
+      { label: `Training notes: ${this.tutor.enabled ? "on" : "off"}`, onClick: () => { this.tutor.setEnabled(!this.tutor.enabled); this.renderMenu(); } },
+      ...(over ? [] : [{ label: "Start a new company", onClick: () => this.confirmRestart() }]),
+      { label: "Title screen", onClick: () => this.confirmRestart(true) },
+    ], undefined, { stack: true });
+  }
+
+  private confirmRestart(toTitle = false): void {
+    if (this.mode === "over") return restart(toTitle);
+    this.card("Leave this company?", `The lease, the wells and the books are lost. ${toTitle ? "The title screen starts a new company." : "A new company starts on a new lease."}`, [
+      { label: toTitle ? "Leave for the title screen" : "Start a new company", primary: true, onClick: () => restart(toTitle) },
+      { label: "Keep playing", onClick: () => this.renderMenu() },
     ]);
   }
 
-  private gameOver(): void {
-    this.mode = "over";
-    this.world.overview();
-    this.sound.bad();
-    this.card("The bank takes the lease", `${money(cash(this.book))} in the account and nothing pumping. ${this.summary()}<br><br>Contract work (hauling, surveying, well servicing) is how a busted company climbs back. It is the next experiment.`, [
-      { label: "Start a new company", primary: true, onClick: () => location.reload() },
-    ]);
+  private openBooks(): void {
+    if (this.mode === "title" || this.mode === "rigup" || this.ffwd || this.mode === "drill") return;
+    if (!this.overlay) {
+      this.underlay = this.current;
+      this.setOverlay(true);
+    }
+    this.renderBooks(false);
+  }
+
+  private renderBooks(fromMenu: boolean): void {
+    const c = this.c;
+    const b = c.book;
+    const line = creditLine(c);
+    const row = (k: string, v: number) => (v ? `<tr${v < 0 ? "" : ' class="good"'}><td>${k}</td><td>${money(v)}</td></tr>` : "");
+    const flows = [
+      row("Opening capital", categoryTotal(b, "capital")),
+      row("Oil sales (net)", categoryTotal(b, "oil sales")),
+      row("Wells sold", categoryTotal(b, "well sale")),
+      row("Move-in, roads and pads", categoryTotal(b, "move-in")),
+      row("Drilling", categoryTotal(b, "drilling")),
+      row("Casing and cement", categoryTotal(b, "casing")),
+      row("Completions", categoryTotal(b, "completion")),
+      row("Plugging", categoryTotal(b, "abandonment")),
+      row("Seismic", categoryTotal(b, "seismic")),
+      row("Interest", categoryTotal(b, "interest")),
+    ].join("");
+    const ws = c.wells.map((w) => `<tr${w.status === "plugged" ? ' class="bad"' : ""}><td>${w.name.replace("Caprock Draw 14 ", "")} <small>${w.status}</small></td><td>${w.status === "producing" ? `${num(rateAt(w.ip, c.hours - w.onlineHour))} BOPD` : "—"}</td></tr>`).join("");
+    const need = freePads(c).length && !onDiscovery(c) ? Math.min(...freePads(c).map((p) => afe(c, makePlan(ground(c.seed), c.k, p, bestAzimuth(c, p))).dryHole)) : 0;
+    this.card("The books", `
+      <dl class="facts grid">
+        <div><dt>Cash</dt><dd${cash(b) < 0 ? ' class="neg"' : ""}>${money(cash(b))}</dd></div>
+        <div><dt>Borrowing base</dt><dd>${moneyK(line)}</dd></div>
+        <div><dt>Cash + credit</dt><dd>${moneyK(headroom(c))}</dd></div>
+        <div><dt>Production</dt><dd>${num(production(c))} <small>BOPD</small></dd></div>
+        <div><dt>Net a month</dt><dd>${moneyK(monthlyCashFlow(c))} <small>after interest</small></dd></div>
+        <div><dt>Company value</dt><dd>${moneyK(companyValue(c))}</dd></div>
+      </dl>
+      <p class="hint">${onDiscovery(c) ? `The discovery well is drilled under ${CONTRACTOR}'s cap: at most ${moneyK(DISCOVERY_NTE)} to casing point.` : need ? `The cheapest well left needs about ${moneyK(need)} for the dry hole. ${headroom(c) >= need ? "The bank will fund it." : "The bank won't fund it yet."}` : "Every pad is drilled."} Debt costs 11.5% a year; past the line, the bank gives ${CURE_DAYS} days to cure.</p>
+      ${ws ? `<h3>Wells</h3><table class="costs">${ws}</table>` : ""}
+      <h3>Where the money went</h3><table class="costs">${flows}<tr class="total"><td>Cash now</td><td>${money(cash(b))}</td></tr></table>`, [
+      { label: "Back", primary: true, onClick: () => (fromMenu ? this.renderMenu() : this.closeOverlay()) },
+    ], undefined, { tall: true });
+  }
+
+  private closeOverlay(): void {
+    if (!this.overlay) return;
+    this.setOverlay(false);
+    const u = this.underlay;
+    this.underlay = null;
+    if (this.mode === "drill") this.hideCard();
+    else if (u) this.screen(u);
+    else this.hideCard();
   }
 
   // ── Frame and input
@@ -693,7 +1037,7 @@ export class Game {
     if (this.ffwd) {
       const f = this.ffwd;
       const step = Math.min(f.left, (f.total / 4.5) * dt);
-      this.advanceClock(step);
+      advance(this.c, step);
       f.left -= step;
       if (f.left <= 0) {
         this.ffwd = null;
@@ -703,7 +1047,7 @@ export class Game {
     }
     // The field's life: tankers to the battery, the odd pickup on the county road.
     const now = performance.now() / 1000;
-    const prod = this.production();
+    const prod = production(this.c);
     if (prod > 0 && now - this.lastTanker > Math.max(7, 40 - prod / 25) && this.mode !== "drill") {
       this.lastTanker = now;
       this.world.tankerRun();
@@ -717,6 +1061,7 @@ export class Game {
       c.autoRotate = true;
       c.autoRotateSpeed = 0.35;
     } else this.world.controls.autoRotate = false;
+    this.menuBtn.disabled = this.mode === "rigup" || !!this.ffwd;
     // The chrome's edges are measured a few times a second (enough to follow the sheet's 0.35 s
     // slide), not every frame: each read after a DOM write forces a layout.
     this.frameT += dt;
@@ -724,6 +1069,11 @@ export class Game {
       this.frameT = 0;
       const sheetOn = this.sheet.classList.contains("show");
       this.topBottom = this.top.getBoundingClientRect().bottom;
+      const tb = Math.round(this.topBottom);
+      if (tb !== this.topVar && this.mode !== "title" && this.mode !== "drill") {
+        this.topVar = tb;
+        this.ui.style.setProperty("--top", `${tb}px`);
+      }
       this.world.frame = {
         top: this.mode === "title" ? 0 : this.topBottom,
         bottom: sheetOn ? Math.max(0, innerHeight - this.sheet.getBoundingClientRect().top) * (innerWidth < 700 ? 1 : 0) : 0,
@@ -740,6 +1090,7 @@ export class Game {
 
   private placeLabels(): void {
     const show = this.mode === "explore" || this.mode === "plan" || this.mode === "production" || this.mode === "over";
+    const disc = onDiscovery(this.c);
     for (const [id, l] of this.labels) {
       const p = this.world.pads.get(id)!;
       const s = show ? this.world.project(this.labelPos.set(p.x, p.y + 3.2, p.z)) : null;
@@ -751,19 +1102,36 @@ export class Game {
       if (l.style.display) l.style.display = "";
       const tf = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px) translate(-50%, -100%)`;
       if (l.style.transform !== tf) l.style.transform = tf;
-      const w = this.wells.find((x) => x.pad === id);
+      const w = this.c.wells.find((x) => x.pad === id);
       const span = l.querySelector("span")!;
-      const txt = w ? (w.status === "producing" ? `${Math.round(rateAt(w.ip, this.hours - w.onlineHour))} BOPD` : "P&A") : "Staked";
+      const prospectPad = disc && id === this.c.prospect.pad.id;
+      const txt = w ? (w.status === "producing" ? `${num(rateAt(w.ip, this.c.hours - w.onlineHour))} BOPD` : w.status === "sold" ? "Sold" : "P&A") : prospectPad ? "Prospect" : "Staked";
       if (span.textContent !== txt) span.textContent = txt;
       l.classList.toggle("sel", id === this.selected);
       l.classList.toggle("done", !!w);
-      l.classList.toggle("dry", w?.status === "plugged");
+      l.classList.toggle("dry", w?.status === "plugged" || w?.status === "sold");
+      l.classList.toggle("prospect", prospectPad);
     }
   }
 
   private key(e: KeyboardEvent): void {
-    if (this.mode === "drill" && this.drill) this.dh.key(e);
+    if (e.key === "Escape" && this.mode !== "title") {
+      if (this.tutor.open) this.tutor.close();
+      else this.openMenu();
+      return;
+    }
+    if (this.mode === "drill" && this.drill && !this.overlay && !this.tutor.open) this.dh.key(e);
   }
+}
+
+/** One line on the company's money: what it has, what the bank will lend, and what it owes. */
+function fundsLine(c: Company): string {
+  const cs = cash(c.book), line = creditLine(c);
+  return `Cash <b${cs < 0 ? ' class="neg"' : ""}>${moneyK(cs)}</b> · borrowing base <b>${moneyK(line)}</b> · available <b>${moneyK(headroom(c))}</b>`;
+}
+
+function setText(e: HTMLElement, t: string): void {
+  if (e.textContent !== t) e.textContent = t;
 }
 
 function qualityWord(v: number): string {
@@ -795,6 +1163,7 @@ class DrillHud {
   paused = false;
   surface = false;
   private d: Drill | null = null;
+  private minLateral = 0;
   private wob: Lever;
   private rpm: Lever;
   private dial: Dial;
@@ -814,16 +1183,15 @@ class DrillHud {
   private mudVal = el("b");
   private actions: DrillActions | null = null;
   private slideBtn: HTMLButtonElement;
-  private introEl: HTMLElement | null = null;
   private flashF = -1;
   private flashT = 0;
-  private headEls!: Record<"name" | "phase" | "md" | "tvd" | "inc" | "day" | "well" | "cash", HTMLElement> & { cashCell: HTMLElement };
+  private headEls!: Record<"name" | "phase" | "md" | "tvd" | "inc" | "azi" | "day" | "well" | "cash", HTMLElement> & { cashCell: HTMLElement; wellCell: HTMLElement };
   private coachText = "";
   private layoutDirty = true;
   private cachedInsets = { top: 0, bottom: 0 };
   private mudEls!: { win: HTMLElement; next: HTMLElement; mw: HTMLElement; tgt: HTMLElement };
 
-  constructor(private sound: Sound, private world: World) {
+  constructor(private sound: Sound, private world: World, private onMenu: () => void) {
     this.wob = new Lever("Weight on bit", (v) => `${Math.round(v * 60)} klb`, 0.35, ["0", "60"]);
     this.rpm = new Lever("Rotary", (v) => `${Math.round(v * 180)} rpm`, 0.5, ["0", "180"]);
     this.dial = new Dial(["HS", "R", "LS", "L"], 0, 5, "ROTATE");
@@ -899,8 +1267,9 @@ class DrillHud {
     this.root.append(this.head, this.coach, side, this.flabels, deck);
   }
 
-  start(d: Drill, name: string, actions: DrillActions): void {
+  start(d: Drill, name: string, minLateral: number, actions: DrillActions): void {
     this.d = d;
+    this.minLateral = minLateral;
     this.actions = actions;
     this.paused = false;
     this.surface = false;
@@ -911,16 +1280,22 @@ class DrillHud {
     this.setSlide(false);
     this.head.innerHTML = `
       <div class="well"><b></b><span></span></div>
+      <button class="hudmenu" type="button" aria-label="Menu">Menu</button>
       <div class="nums">
         <div><span>MD</span><b></b></div>
         <div><span>TVD</span><b></b></div>
         <div><span>Inc</span><b></b></div>
+        <div><span>Azi</span><b></b></div>
         <div class="wide"><span>Day</span><b></b></div>
-        <div class="wide"><span>Well</span><b></b></div>
+        <div class="wide wellcell"><span>Well</span><b></b></div>
         <div class="cashcell"><span>Cash</span><b></b></div>
       </div>`;
+    (this.head.querySelector(".hudmenu") as HTMLButtonElement).onclick = () => this.onMenu();
     const bs = this.head.querySelectorAll("b");
-    this.headEls = { name: bs[0]!, phase: this.head.querySelector(".well span")!, md: bs[1]!, tvd: bs[2]!, inc: bs[3]!, day: bs[4]!, well: bs[5]!, cash: bs[6]!, cashCell: this.head.querySelector(".cashcell")! };
+    this.headEls = {
+      name: bs[0]!, phase: this.head.querySelector(".well span")!, md: bs[1]!, tvd: bs[2]!, inc: bs[3]!, azi: bs[4]!, day: bs[5]!, well: bs[6]!, cash: bs[7]!,
+      cashCell: this.head.querySelector(".cashcell")!, wellCell: this.head.querySelector(".wellcell")!,
+    };
     this.headEls.name.textContent = name;
     this.coachText = "";
     this.layoutDirty = true;
@@ -938,27 +1313,6 @@ class DrillHud {
     });
   }
 
-  intro(done: () => void): void {
-    this.paused = true;
-    const box = el("div", "intro", `
-      <h3>Spud</h3>
-      <ol>
-        <li><b>Make hole.</b> Lean on the weight and spin the table until the ROP stops climbing. If the rig shakes, you're past the rock's sweet spot: ease off.</li>
-        <li><b>Mind the mud.</b> Keep the needle inside the pale window. Too light and the well kicks; too heavy and the rock drinks it. It takes time to change, so look ahead.</li>
-        <li><b>Steer.</b> Near the kick-off point, set the toolface and tap the hub to <em>slide</em>: the motor bends the hole that way. Rotate to hold. Land in the gold band and stay in it: the gamma log reads cool in the pay.</li>
-      </ol>
-      <button class="btn primary" type="button">Make hole</button>`);
-    box.querySelector("button")!.addEventListener("click", () => {
-      this.sound.click();
-      box.remove();
-      this.introEl = null;
-      this.paused = false;
-      done();
-    });
-    this.introEl = box;
-    this.root.appendChild(box);
-  }
-
   /** How much of the screen the HUD covers above and below the section. */
   insets(): { top: number; bottom: number } {
     // Measured only when the layout can have changed (new coach line, resize): a layout read after
@@ -969,12 +1323,12 @@ class DrillHud {
       const coach = this.coach.getBoundingClientRect();
       const landscape = innerWidth > innerHeight && innerHeight < 520;
       this.cachedInsets = { top: coach.bottom + 6, bottom: landscape ? 0 : Math.max(0, innerHeight - deck.top + 6) };
+      this.root.style.setProperty("--coach-bottom", `${Math.round(coach.bottom)}px`);
     }
     return this.cachedInsets;
   }
 
   stop(): void {
-    this.introEl?.remove();
     this.d = null;
   }
 
@@ -1017,7 +1371,7 @@ class DrillHud {
     e.preventDefault();
   }
 
-  frame(d: Drill, dt: number, hours: number, cashNow: number): void {
+  frame(d: Drill, dt: number, cashNow: number, wellCost: number, capped: boolean, room: number): void {
     // Keep the controls honest if the sim changed them (a trip ends a slide; the autodriller drives).
     if (d.slide !== this.slideBtn.classList.contains("on")) this.setSlide(d.slide);
     this.wob.set(d.wob);
@@ -1027,25 +1381,27 @@ class DrillHud {
     const phase = phaseOf(d);
     const busy = d.status !== "drilling";
     this.btnTrip.disabled = busy || d.status === "td";
-    this.btnTD.disabled = !d.landed || d.status === "td";
-    this.btnTD.classList.toggle("ready", d.landed && d.lateralFt > 400);
+    const owed = this.minLateral > 0 && d.lateralFt < this.minLateral;
+    this.btnTD.disabled = !d.landed || d.status === "td" || owed;
+    setText(this.btnTD, owed && d.landed ? `TD at ${num(this.minLateral)}` : "Call TD");
+    this.btnTD.classList.toggle("ready", d.landed && !owed && d.lateralFt > 400);
     this.root.classList.toggle("busy", busy);
     this.root.dataset.phase = phase;
 
     // Header: fixed nodes, text written only when it changes.
-    const cost = totalCost(d) + COSTS.moveIn;
     const h = this.headEls;
-    text(h.phase, `${busy ? d.busyLabel : phaseName(phase, d)} · ${f.name}`);
-    text(h.md, Math.round(d.md).toLocaleString("en-US"));
-    text(h.tvd, Math.round(d.tvd).toLocaleString("en-US"));
-    text(h.inc, `${d.inc.toFixed(1)}°`);
-    text(h.day, (d.hours / 24).toFixed(1));
-    text(h.well, moneyK(cost));
-    text(h.cash, moneyK(cashNow));
+    setText(h.phase, `${busy ? d.busyLabel : phaseName(phase, d)} · ${f.name}`);
+    setText(h.md, num(d.md));
+    setText(h.tvd, num(d.tvd));
+    setText(h.inc, `${d.inc.toFixed(1)}°`);
+    setText(h.azi, `${String(Math.round((((d.plan.azi + d.azi) % 360) + 360) % 360)).padStart(3, "0")}°`);
+    setText(h.day, (d.hours / 24).toFixed(1));
+    setText(h.well, `${moneyK(wellCost)}${capped ? " cap" : ""}`);
+    h.wellCell.classList.toggle("capped", capped);
+    setText(h.cash, moneyK(cashNow));
     h.cashCell.classList.toggle("neg", cashNow < 0);
-    void hours;
 
-    const coach = coachLine(d);
+    const coach = coachLine(d, room, this.minLateral);
     if (coach !== this.coachText) {
       this.coachText = coach;
       this.coach.innerHTML = coach;
@@ -1083,7 +1439,7 @@ class DrillHud {
     this.mudEls.tgt.style.left = pct(d.mwTarget);
     const outside = d.mw < f.pore || d.mw > f.frac;
     this.mudBar.classList.toggle("bad", outside);
-    text(this.mudVal, Math.abs(d.mw - d.mwTarget) > 0.05 ? `${d.mw.toFixed(1)} → ${d.mwTarget.toFixed(1)} ppg` : `${d.mw.toFixed(1)} ppg`);
+    setText(this.mudVal, Math.abs(d.mw - d.mwTarget) > 0.05 ? `${d.mw.toFixed(1)} → ${d.mwTarget.toFixed(1)} ppg` : `${d.mw.toFixed(1)} ppg`);
 
     // Instruments.
     this.gamma.draw(d.log, d.md);
@@ -1095,7 +1451,8 @@ class DrillHud {
     this.anchors.forEach((a, i) => {
       const e = this.flEls[i]!;
       const s = w.sectionToScreen(d.h / 100, a.y);
-      if (!s || s.y < this.cachedInsets.top + 12 || s.y > innerHeight * 0.62 || this.surface) {
+      // In the lateral the labels would sit on the wellbore; the header names the rock instead.
+      if (!s || s.y < this.cachedInsets.top + 12 || s.y > innerHeight * 0.62 || this.surface || phase === "lateral") {
         if (e.style.display !== "none") e.style.display = "none";
         return;
       }
@@ -1105,13 +1462,7 @@ class DrillHud {
       e.classList.toggle("here", a.formation === d.formation || (a.formation === PAY && d.inPay));
       e.classList.toggle("flash", this.flashT > 0 && a.formation === this.flashF);
     });
-    void bitXY;
   }
-}
-
-/** Write text only when it differs: an unchanged write still invalidates layout. */
-function text(e: HTMLElement, t: string): void {
-  if (e.textContent !== t) e.textContent = t;
 }
 
 function phaseName(p: string, d: Drill): string {
@@ -1121,7 +1472,7 @@ function phaseName(p: string, d: Drill): string {
 }
 
 /** One line of advice from the driller's chair, the most urgent first. */
-function coachLine(d: Drill): string {
+function coachLine(d: Drill, room: number, minLateral: number): string {
   const f = FORMATIONS[d.formation]!;
   if (d.status === "tripping") return "Pulling the string. New bit going in.";
   if (d.status === "incident") return `${d.busyLabel}. The clock is running.`;
@@ -1129,6 +1480,7 @@ function coachLine(d: Drill): string {
   if (d.wear >= 1) return "<b>The bit is finished.</b> Trip for a new one.";
   if (d.kick > 0.25) return `<b>${d.formation === 1 ? "The salt is washing out." : "The well is flowing."}</b> Weight up the mud past ${f.pore.toFixed(1)}.`;
   if (d.losses) return `<b>Losing mud to the formation.</b> Cut back below ${f.frac.toFixed(1)}.`;
+  if (room < 200_000) return `<b>The bank's line is nearly drawn:</b> ${moneyK(Math.max(0, room))} before it calls the note.`;
   const nf = FORMATIONS[d.formation + 1];
   if (nf && d.formation + 1 <= PAY && nf.top - d.tvd < 700 && nf.top - d.tvd > 0 && (d.mwTarget < nf.pore || d.mwTarget > nf.frac)) {
     return `${nf.name} in about ${Math.round((nf.top - d.tvd) / 10) * 10} ft wants ${nf.pore.toFixed(1)}–${nf.frac.toFixed(1)} ppg. <b>Set the mud now</b>; it takes time.`;
@@ -1139,7 +1491,7 @@ function coachLine(d: Drill): string {
   if (d.wob < 0.03) return "Off bottom, circulating. Lower the weight to drill.";
   const phase = phaseOf(d);
   if (phase === "vertical") {
-    if (d.md > d.plan.kop - 250) return `Kick-off at ${d.plan.kop.toLocaleString("en-US")} ft. <b>Toolface to HS, tap the hub to slide.</b>`;
+    if (d.md > d.plan.kop - 250) return `Kick-off at ${num(d.plan.kop)} ft. <b>Toolface to HS, tap the hub to slide.</b>`;
     if (!d.slide && d.wob < f.wob * 0.75 && d.stress < 0.1) return `${f.note.split(".")[0]}. There's room: <b>more weight</b>.`;
     if (!d.slide && d.rpm < f.rpm * 0.7 && d.stress < 0.1) return `${f.note.split(".")[0]}. <b>Speed up the table.</b>`;
     return f.note;
@@ -1156,5 +1508,6 @@ function coachLine(d: Drill): string {
   if (d.gamma > 70) return "Gamma is warming: you're near a bed edge. Nudge back toward the middle.";
   if (d.inc < 86) return "In the pay, dropping. A short slide high side will flatten you out.";
   if (d.inc > 94) return "In the pay, climbing. Slide low side to level off.";
+  if (minLateral > 0 && d.lateralFt < minLateral) return `In the pay. Rotate to hold, keep the gamma cool. <b>${num(minLateral - d.lateralFt)} ft</b> to go on the program.`;
   return "In the pay. Rotate to hold, keep the gamma cool. Call TD when you've run far enough.";
 }
