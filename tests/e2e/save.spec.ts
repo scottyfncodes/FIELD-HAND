@@ -2,9 +2,13 @@ import { expect, test, type Page } from "@playwright/test";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Hook = { game: any; world: any; clock: { maxDt: number } };
-const fh = () => (window as unknown as { __fh: Hook }).__fh;
+declare global {
+  // In the page: a shorthand for the test hook (installed by an init script).
+  function fh(): Hook;
+}
 
 async function boot(page: Page, errors: string[] = []): Promise<string[]> {
+  await page.addInitScript(() => { (window as any).fh = () => (window as any).__fh; });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   await page.goto("/?seed=a1b2c3d4e5f60718");
