@@ -12,7 +12,7 @@
  * Geology and prices are pure functions of the seed, so they are not stored: only what the company
  * did and knows.
  */
-import { PADS, prospect, type Knowledge, type PadSite } from "./sim/geology";
+import { FORMATIONS, PADS, prospect, type Knowledge, type PadSite } from "./sim/geology";
 import type { Drill, Plan } from "./sim/drill";
 import type { Book } from "./sim/economy";
 import type { Company, Operation, WellRecord } from "./sim/company";
@@ -169,6 +169,9 @@ const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFin
 const isStr = (x: unknown): x is string => typeof x === "string";
 const nums = (o: Record<string, unknown>, keys: string[]) => keys.every((k) => isNum(o[k]));
 const isPad = (x: unknown) => isStr(x) && PADS.some((p) => p.id === x);
+const isIndex = (x: unknown, n: number) => isNum(x) && Number.isInteger(x) && x >= 0 && x < n;
+/** No campaign runs this long; anything past it is not a real save. */
+const MAX_HOURS = 24 * 365 * 60;
 
 function validPlan(p: unknown): boolean {
   return isObj(p) && isPad(p.pad) && nums(p, ["azi", "kop", "landTvd", "reach"]);
@@ -182,6 +185,7 @@ function validDrill(d: unknown): boolean {
   if (!isObj(d) || !validPlan(d.plan)) return false;
   if (!nums(d, ["wob", "rpm", "toolface", "mwTarget", "md", "tvd", "h", "off", "inc", "azi", "formation", "mw", "wear", "cuttings", "kick", "stress", "rop", "gamma", "hours", "busyLeft", "busyTotal", "bits", "payFt", "effFt", "lateralFt"])) return false;
   if (!["drilling", "tripping", "incident", "td"].includes(d.status as string)) return false;
+  if (!isIndex(d.formation, FORMATIONS.length) || !isNum(d.hours) || d.hours < 0 || d.hours > MAX_HOURS || (d.md as number) < 0) return false;
   if (!isObj(d.costs) || !nums(d.costs, ["spread", "bits", "mud", "trouble"])) return false;
   if (!Array.isArray(d.path) || d.path.length < 1 || !d.path.every((p) => isObj(p) && nums(p, ["md", "h", "tvd", "off", "top", "base"]))) return false;
   if (!Array.isArray(d.log) || !d.log.every((p) => isObj(p) && nums(p, ["md", "gamma"]))) return false;
@@ -192,24 +196,27 @@ function validDrill(d: unknown): boolean {
 function validWell(w: unknown): boolean {
   return isObj(w) && isPad(w.pad) && isStr(w.name) && ["producing", "plugged", "sold"].includes(w.status as string)
     && nums(w, ["azi", "ip", "onlineHour", "cost", "grossCost", "md", "days", "lateralFt", "payFt", "trouble", "bits"])
-    && typeof w.discovery === "boolean" && typeof w.calledByBank === "boolean";
+    && typeof w.discovery === "boolean" && typeof w.calledByBank === "boolean"
+    && (w.status !== "sold" || (isNum(w.soldHour) && isNum(w.soldFor)));
 }
 
-function validPhase(p: unknown, wells: number): boolean {
+function validPhase(p: unknown, wells: { pad: string }[]): boolean {
   if (!isObj(p)) return false;
+  // A well in hand must be on a pad that has no well yet.
+  const freePad = (op: unknown) => isObj(op) && isObj(op.plan) && !wells.some((w) => w.pad === (op.plan as { pad: unknown }).pad);
   switch (p.at) {
     case "lease":
       return true;
     case "rigup":
-      return validOp(p.op);
+      return validOp(p.op) && freePad(p.op);
     case "drill":
     case "result":
-      return validOp(p.op) && validDrill(p.drill);
+      return validOp(p.op) && freePad(p.op) && validDrill(p.drill);
     case "wait": {
       const a = p.after;
-      if (!isNum(p.left) || p.left < 0 || !isObj(a)) return false;
+      if (!isNum(p.left) || p.left < 0 || p.left > 24 * 400 || !isObj(a)) return false;
       if (a.then === "explore") return true;
-      return (a.then === "graduation" || a.then === "two-months") && isNum(a.well) && a.well >= 0 && a.well < wells;
+      return (a.then === "graduation" || a.then === "two-months") && isIndex(a.well, wells.length);
     }
     case "over":
       return ["drilled-up", "broke", "closed", "stranded"].includes(p.kind as string) && isStr(p.reason);
@@ -221,7 +228,7 @@ function validPhase(p: unknown, wells: number): boolean {
 export function valid(x: unknown): x is SaveData {
   if (!isObj(x) || !isStr(x.seed) || !/^[0-9a-f]{16}$/.test(x.seed)) return false;
   const c = x.company;
-  if (!isObj(c) || !isNum(c.hours) || c.hours < 0 || !isNum(c.bankCalls) || !(c.cureBy === null || isNum(c.cureBy))) return false;
+  if (!isObj(c) || !isNum(c.hours) || c.hours < 0 || c.hours > MAX_HOURS || !isNum(c.bankCalls) || !(c.cureBy === null || isNum(c.cureBy))) return false;
   const b = c.book;
   if (!isObj(b) || !isNum(b.cents) || !Array.isArray(b.entries) || !b.entries.every((e) => isObj(e) && isNum(e.hour) && isStr(e.category) && isStr(e.memo) && isNum(e.cents))) return false;
   if (!Array.isArray(c.wells) || c.wells.length > PADS.length || !c.wells.every(validWell)) return false;
@@ -229,7 +236,7 @@ export function valid(x: unknown): x is SaveData {
   if (!isObj(k) || typeof k.seismic !== "boolean" || !Array.isArray(k.controls) || !k.controls.every((p) => isObj(p) && nums(p, ["x", "y", "top"]))) return false;
   if (k.lines !== undefined && (!Array.isArray(k.lines) || !k.lines.every((l) => Array.isArray(l) && l.length === 4 && l.every(isNum)))) return false;
   if (!Array.isArray(x.tips) || !x.tips.every(isStr)) return false;
-  return validPhase(x.phase, c.wells.length);
+  return validPhase(x.phase, c.wells as { pad: string }[]);
 }
 
 // ── Storage.
@@ -254,16 +261,25 @@ export function readSave(store: Store | null = browserStore()): LoadResult {
   return backup.kind === "newer" ? backup : { kind: "corrupt" };
 }
 
-/** Write the save; at milestones, the backup too. Returns false if the browser refused (full, or private mode). */
-export function writeSave(data: SaveData, milestone: boolean, store: Store | null = browserStore()): boolean {
-  if (!store) return false;
+/** Write the save; at milestones, the backup too. Returns what was written, or null if the browser refused (full, or private mode). */
+export function writeSave(data: SaveData, milestone: boolean, store: Store | null = browserStore()): string | null {
+  if (!store) return null;
   try {
     const raw = encode(data);
     store.setItem(SAVE_KEY, raw);
     if (milestone) store.setItem(BACKUP_KEY, raw);
-    return true;
+    return raw;
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/** The main save exactly as stored (null if there is none), for a tab to check that it still owns it. */
+export function readRaw(store: Store | null = browserStore()): string | null {
+  try {
+    return store?.getItem(SAVE_KEY) ?? null;
+  } catch {
+    return null;
   }
 }
 

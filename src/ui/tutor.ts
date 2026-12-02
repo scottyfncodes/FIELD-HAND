@@ -10,6 +10,8 @@ const KEY = "fh-tips-off";
 export class Tutor {
   readonly root = el("div", "tip");
   private seen = new Set<string>();
+  /** The note on screen: seen for offering, but not yet for the save (a resume shows it again). */
+  private openId: string | null = null;
   private body = el("div", "tip-body");
   private kicker = el("div", "tip-kicker");
   private done: (() => void) | null = null;
@@ -42,7 +44,7 @@ export class Tutor {
 
   /** The notes already shown, for the save; and restoring them. */
   seenIds(): string[] {
-    return [...this.seen];
+    return [...this.seen].filter((id) => id !== this.openId);
   }
 
   markSeen(ids: string[]): void {
@@ -57,6 +59,7 @@ export class Tutor {
   offer(id: string, html: string, onClose?: () => void): boolean {
     if (!this.enabled || this.seen.has(id) || this.open) return false;
     this.seen.add(id);
+    this.openId = id;
     this.kicker.textContent = `Field note ${this.seen.size} of ${this.total}`;
     this.body.innerHTML = html;
     this.done = onClose ?? null;
@@ -68,6 +71,7 @@ export class Tutor {
   close(): void {
     if (!this.open) return;
     this.root.hidden = true;
+    this.openId = null;
     const d = this.done;
     this.done = null;
     d?.();

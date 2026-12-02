@@ -24,7 +24,7 @@ import {
 } from "./sim/company";
 import { toWorldX, toWorldZ } from "./world/coords";
 import {
-  SAVE_KEY, clearSave, packCompany, packDrill, packOp, readSave, summarizeSave, unpackCompany, unpackDrill, unpackOp, writeSave,
+  SAVE_KEY, clearSave, packCompany, packDrill, packOp, readRaw, readSave, summarizeSave, unpackCompany, unpackDrill, unpackOp, writeSave,
   type After, type LoadResult, type Phase, type SaveData,
 } from "./save";
 import { autoDrive } from "./sim/autodriller";
@@ -90,6 +90,12 @@ export class Game {
   private saveOff = false;
   private saveT = 0;
   private saveWarned = false;
+  /**
+   * The save exactly as this tab last read or wrote it. Before writing, the tab checks it is still
+   * there: if anything else (another tab, a newer version) has written since, this tab stops saving
+   * rather than overwrite it. Undefined until the tab has taken charge of a company.
+   */
+  private owned: string | null | undefined = undefined;
   private frameT = 1;
   private topBottom = 0;
   private topVar = -1;
@@ -112,7 +118,10 @@ export class Game {
     this.c = newCompany(seed);
     this.buildChrome();
     world.paintSurvey(seed, this.c.k);
-    if (opts.skipTitle) this.leaveTitle(true);
+    if (opts.skipTitle) {
+      this.owned = readRaw();
+      this.leaveTitle(true);
+    }
     else this.showTitle();
     addEventListener("keydown", (e) => this.key(e));
     // iOS gives no warning before it suspends a page: save whenever it is hidden or left.
@@ -120,10 +129,14 @@ export class Game {
     document.addEventListener("visibilitychange", () => { if (document.hidden) this.persist(); });
     // Another tab saved over this company: stop, rather than fight over it.
     addEventListener("storage", (e) => {
-      if (e.key !== SAVE_KEY || this.mode === "title" || this.saveOff) return;
-      this.saveOff = true;
-      this.toast("This company was saved from another tab. This tab has stopped saving; reload to continue from there.", "warn");
+      if (e.key !== SAVE_KEY) return;
+      if (this.mode === "title") {
+        this.saveState = readSave();
+        this.titleChoices();
+      } else this.disown();
     });
+    // A page brought back from the back-forward cache is stale: start it fresh from the save.
+    addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
     const canvas = world.renderer.domElement;
     let down: { x: number; y: number; t: number } | null = null;
     canvas.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; this.sound.unlock(); });
@@ -300,7 +313,17 @@ export class Game {
       return b;
     };
     box.innerHTML = "";
-    const fresh = () => { clearSave(); this.saveOff = false; this.leaveTitle(false); };
+    const fresh = () => { clearSave(); this.saveOff = false; this.owned = null; this.leaveTitle(false); };
+    // Read the save again at the moment of resuming: another tab may have moved on since this page loaded.
+    const resumeLatest = () => {
+      const now = readSave();
+      if (now.kind !== "ok") {
+        this.saveState = now;
+        return this.titleChoices();
+      }
+      this.owned = readRaw();
+      this.resume(now.data);
+    };
     if (confirming) {
       box.append(
         el("p", "title-note", sv.kind === "newer" ? "The company saved by the newer version will be replaced." : "Start over? The saved company, its wells and its books will be lost."),
@@ -313,14 +336,14 @@ export class Game {
       const m = summarizeSave(sv.data);
       const where = m.phase === "drill" ? `drilling ${m.wellName!.replace("Caprock Draw 14 ", "")} at ${num(m.md!)} ft` : m.phase === "result" ? `${m.wellName!.replace("Caprock Draw 14 ", "")} at TD` : m.phase === "rigup" ? "rigging up" : `${m.wells} well${m.wells === 1 ? "" : "s"}`;
       box.append(
-        btn("Resume company", "primary big", () => this.resume(sv.data), `${dateOf(m.hours)} · ${where} · cash ${moneyK(m.cents / 100)}`),
+        btn("Resume company", "primary big", resumeLatest, `${dateOf(m.hours)} · ${where} · cash ${moneyK(m.cents / 100)}`),
         btn("New company", "", () => this.titleChoices(true)),
       );
       if (sv.recovered) box.append(el("p", "title-note", "The last save was damaged; this is the backup from the last time you were back on the lease."));
     } else if (sv.kind === "ok") {
       box.append(
         btn("Take a new lease", "primary big", fresh),
-        btn("The last company's results", "", () => this.resume(sv.data)),
+        btn("The last company's results", "", resumeLatest),
       );
     } else if (sv.kind === "newer") {
       box.append(el("p", "title-note", "There is a company saved by a newer version of Field Hand. It is kept as it was: reload to get the newer version."), btn("Take a new lease anyway", "", () => this.titleChoices(true)));
@@ -357,16 +380,28 @@ export class Game {
   private persist(milestone = false): void {
     if (this.saveOff) return;
     const phase = this.phase();
-    if (!phase) return;
+    if (!phase || this.owned === undefined) return;
+    if (readRaw() !== this.owned) return this.disown();
     const data: SaveData = { seed: this.seed, company: packCompany(this.c), phase, tips: this.tutor.seenIds() };
-    if (!writeSave(data, milestone || phase.at === "lease" || phase.at === "over") && !this.saveWarned) {
+    const raw = writeSave(data, milestone || phase.at === "lease" || phase.at === "over");
+    if (raw !== null) this.owned = raw;
+    else if (!this.saveWarned) {
       this.saveWarned = true;
       this.toast("This browser won't keep the save (storage full, or private browsing). Progress will be lost on reload.", "warn");
     }
   }
 
+  /** Something else wrote the save: stop saving here, and say so once. */
+  private disown(): void {
+    if (this.saveOff) return;
+    this.saveOff = true;
+    this.toast("This company was saved from another tab. This tab has stopped saving; reload to continue from there.", "warn");
+  }
+
   /** Leave for the title screen (the company stays saved) or start a new company (the save is cleared). */
   private restart(toTitle: boolean): void {
+    // A tab that no longer owns the save must not wipe someone else's company: it goes to the title.
+    if (this.saveOff && this.owned !== undefined) toTitle = true;
     if (toTitle) this.persist(true);
     else clearSave();
     this.saveOff = true;
@@ -416,7 +451,7 @@ export class Game {
         this.afterHours = p.left;
         if (p.after.then !== "explore") focusPad(this.c.wells[p.after.well]!.pad);
         else this.world.overview();
-        return this.wait(p.left, p.after);
+        return this.wait(p.left, p.after, true);
       }
       case "over":
         return this.ending(p.kind, p.reason);
@@ -968,9 +1003,10 @@ export class Game {
   }
 
   /** Let time pass on the lease (pumps pumping, cash coming in), quickly. */
-  private wait(hours: number, after: After = { then: "explore" }): void {
+  private wait(hours: number, after: After = { then: "explore" }, resumed = false): void {
     this.mode = "production";
-    this.ffwd = { left: hours, total: Math.max(hours, 24 * 61), after };
+    // The fast-forward runs a spell in about 4.5 s; a resumed remainder is not stretched to fill it.
+    this.ffwd = { left: hours, total: resumed ? Math.max(hours, 24 * 61) : hours, after };
     if (after.then === "explore") this.screen(() => this.card("Pumping", "The wells pump. The tankers come and go.", []));
     else {
       const w = this.c.wells[after.well]!;
@@ -1463,7 +1499,7 @@ class DrillHud {
     this.wob.set(d.wob);
     this.rpm.set(d.rpm);
     this.dial.set(d.toolface);
-    this.setSlide(false);
+    this.setSlide(d.slide);
     this.head.innerHTML = `
       <div class="well"><b></b><span></span></div>
       <button class="hudmenu" type="button" aria-label="Menu">Menu</button>

@@ -92,11 +92,18 @@ test("an interrupted well, its results screen and the discovery's first months a
   expect((await company(page)).cents).toBe(atTD.cents);
   await actionsOnScreen(page);
 
-  // Complete; reopen during the first months, then on the card that ends them.
+  // Complete; reopen in the middle of the first months, then on the card that ends them.
+  await page.evaluate(() => { fh().clock.maxDt = 0.02; });
   await page.getByRole("button", { name: /Complete and put on pump/ }).click();
   await expect(page.locator(".sheet.show h2")).toHaveText("First oil", { timeout: 60_000 });
+  await page.waitForFunction(() => fh().game.ffwd && fh().game.ffwd.left < 24 * 58, null, { timeout: 30_000 });
+  const midWait = await page.evaluate(() => ({ left: fh().game.ffwd.left, hours: fh().game.company.hours }));
+  expect(midWait.left).toBeGreaterThan(0);
   await reopen(page);
+  const resumed = await page.evaluate(() => fh().game.company.hours);
+  expect(resumed).toBeLessThanOrEqual(midWait.hours + 1e-6);
   await page.getByRole("button", { name: /Resume company/ }).click();
+  expect(await page.evaluate(() => fh().game.ffwd?.after.then)).toBe("graduation");
   await expect(page.locator(".sheet.show h2")).toHaveText("The discovery is paying", { timeout: 60_000 });
   const paying = await company(page);
   expect(paying.wells).toBe(1);
@@ -131,7 +138,7 @@ test("debt, producing wells and a spell of pumping survive a reopen", async ({ p
   await expect(page.locator(".sheet.show h2")).toHaveText("The account is thin");
   expect(await company(page)).toMatchObject({ cents: thin.cents, hours: thin.hours, wells: 2 });
   await expect(page.locator(".stat.cash b")).toHaveText("−$250,000");
-  expect(await page.evaluate(() => [!!fh().world.pads.get("A").jack, !!fh().world.pads.get("B").plugged, !!fh().world.battery])).toEqual([true, true, true]);
+  expect(await page.evaluate(() => [!!fh().world.pads.get("A").jack, !!fh().world.pads.get("B").plugged, fh().world.battery?.group.scale.x])).toEqual([true, true, 1]);
   // Pump, and close the app halfway through.
   await page.evaluate(() => { fh().clock.maxDt = 0.05; });
   await page.getByRole("button", { name: /Let the wells pump/ }).click();
@@ -206,4 +213,28 @@ test("a save from a newer version is kept as it was", async ({ page }) => {
   await page.getByRole("button", { name: /Start a new company/ }).click();
   await expect(page.locator(".sheet.show h2")).toHaveText(/Caprock Draw Unit/);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fh-save")!).v)).toBe(1);
+});
+
+test("two tabs: the one that falls behind stops saving and can't wipe the other's company", async ({ page, context }) => {
+  await boot(page);
+  await page.getByRole("button", { name: /Take the lease/ }).click();
+  await expect(page.locator(".sheet.show h2")).toHaveText(/Caprock Draw Unit/);
+  // A second tab resumes the same company and moves it on.
+  const b = await context.newPage();
+  await b.addInitScript(() => { (window as any).fh = () => (window as any).__fh; });
+  await b.goto("/?seed=a1b2c3d4e5f60718");
+  await ready(b);
+  await b.getByRole("button", { name: /Resume company/ }).click();
+  await expect(b.locator(".sheet.show h2")).toHaveText(/Caprock Draw Unit/);
+  await b.evaluate(() => { fh().game.company.hours = 500; fh().game.persist(); });
+  const bSave = await b.evaluate(() => localStorage.getItem("fh-save"));
+  // The first tab, behind, tries to save: it stops and says so.
+  await page.evaluate(() => { fh().game.company.hours = 9; fh().game.persist(); });
+  await expect(page.locator(".toast")).toContainText("another tab");
+  expect(await page.evaluate(() => localStorage.getItem("fh-save"))).toBe(bSave);
+  // Nor can it clear the other tab's company by starting a new one: it goes to the title instead.
+  await page.evaluate(() => fh().game.restart(false));
+  await ready(page);
+  await expect(page.getByRole("button", { name: /Resume company/ })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("fh-save"))).toBe(bSave);
 });

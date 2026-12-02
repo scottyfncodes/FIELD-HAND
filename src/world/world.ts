@@ -595,7 +595,10 @@ export class World {
     this.adopt(bat.group);
     this.scene.add(bat.group);
     this.battery = bat;
-    if (instant) return done();
+    if (instant) {
+      bat.group.scale.setScalar(1);
+      return done();
+    }
     this.tween(1.2, (f) => { road.setGrowth(f); bat.group.scale.setScalar(Math.max(0.01, easeOutBack(clamp01((f - 0.3) / 0.7)))); }, done);
   }
 

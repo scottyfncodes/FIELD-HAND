@@ -104,7 +104,7 @@ describe("saving and resuming", () => {
   test("a damaged save is refused, and the backup taken instead", () => {
     const s = new FakeStore();
     const c = newCompany(SEED);
-    expect(writeSave(saveOf(c), true, s)).toBe(true);
+    expect(writeSave(saveOf(c), true, s)).toBe(s.getItem(SAVE_KEY));
     const good = s.getItem(SAVE_KEY)!;
     // A torn write: the main copy cut short.
     s.setItem(SAVE_KEY, good.slice(0, good.length - 40));
@@ -151,6 +151,15 @@ describe("saving and resuming", () => {
     expect(broken((x) => { x.phase = { at: "wait", left: 10, after: { then: "graduation", well: 9 } }; })).toBe(false);
     expect(broken((x) => { x.phase = { at: "sideways" }; })).toBe(false);
     expect(broken((x) => { x.phase = { at: "over", kind: "broke", reason: "x" }; })).toBe(true);
+    // Values a hand-edited save could slip past a type check, each of which would crash or hang a resume.
+    expect(broken((x) => { x.phase.drill.formation = 1.5; })).toBe(false);
+    expect(broken((x) => { x.phase.drill.formation = 99; })).toBe(false);
+    expect(broken((x) => { x.phase = { at: "wait", left: 10, after: { then: "two-months", well: 0.5 } }; })).toBe(false);
+    expect(broken((x) => { x.phase = { at: "wait", left: 1e12, after: { then: "explore" } }; })).toBe(false);
+    expect(broken((x) => { x.company.hours = 1e15; })).toBe(false);
+    expect(broken((x) => { x.phase.op.plan.pad = "A"; x.phase.drill.plan.pad = "A"; })).toBe(false);
+    expect(broken((x) => { x.company.wells[0].status = "sold"; })).toBe(false);
+    expect(broken((x) => { Object.assign(x.company.wells[0], { status: "sold", soldHour: 900, soldFor: 600000 }); })).toBe(true);
     // Every well state and every phase the game writes passes.
     expect(broken((x) => { x.phase = { at: "wait", left: 1464, after: { then: "two-months", well: 0 } }; })).toBe(true);
     expect(broken((x) => { x.phase = { at: "rigup", op: x.phase.op }; })).toBe(true);
@@ -159,7 +168,7 @@ describe("saving and resuming", () => {
   test("a browser that refuses storage reports it instead of throwing", () => {
     const s = new FakeStore();
     s.full = true;
-    expect(writeSave(saveOf(newCompany(SEED)), true, s)).toBe(false);
+    expect(writeSave(saveOf(newCompany(SEED)), true, s)).toBeNull();
     expect(readSave(null).kind).toBe("none");
   });
 
