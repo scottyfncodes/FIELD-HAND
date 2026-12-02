@@ -119,7 +119,7 @@ test("drilling controls answer touch and keys; the menu pauses the rig", async (
   await expect(page.locator(".sw-rotate")).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("=");
   await expect(page.locator(".mudhead b")).toContainText("→ 9.1");
-  await page.locator(".hudmenu").click();
+  await page.locator(".drillhud").getByRole("button", { name: "Menu", exact: true }).click();
   await expect(page.locator(".sheet.show h2")).toHaveText("Menu");
   await actionsOnScreen(page);
   await page.getByRole("button", { name: /Back to the rig/ }).click();
