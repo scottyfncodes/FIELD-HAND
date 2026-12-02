@@ -85,12 +85,16 @@ describe("the bank", () => {
     expect(canFund(c, a)).toBe(false);
   });
 
-  test("calls the note mid-well when what is left would not cover the casing", () => {
+  test("calls the note mid-well when the drilling runs past what is left, less the casing", () => {
     const c = withWell();
     const op = spud(c, makePlan(ground(SEED), c.k, PADS[1]!, 90));
+    const d = startDrill(SEED, op.plan);
+    chargeDrilling(c, op, d);
     expect(bankRoom(c, op)).toBeGreaterThan(0);
-    post(c.book, 0, "drilling", "x", -(bankRoom(c, op) + 1));
+    d.costs.spread = bankRoom(c, op) + op.charged + 1000 - (totalCost(d) - d.costs.spread);
+    chargeDrilling(c, op, d);
     expect(bankRoom(c, op)).toBeLessThan(0);
+    expect(bankRoom(c, op)).toBeGreaterThan(-1500);
   });
 
   test("a loan past the line starts a ninety-day clock; uncured, the bank forecloses", () => {
@@ -102,10 +106,16 @@ describe("the bank", () => {
     expect(standing(c).kind).toBe("broke");
   });
 
-  test("with nothing pumping and not enough to drill, the company is finished", () => {
-    const c = newCompany(SEED);
-    post(c.book, 0, "drilling", "x", -2_000_000);
-    expect(standing(c).kind).toBe("broke");
+  test("nothing pumping and not enough to drill: bankrupt if it owes the bank, out of business if not", () => {
+    const dry = (owe: boolean) => {
+      const c = withWell();
+      c.wells[0]!.status = "plugged";
+      c.wells[0]!.ip = 0;
+      post(c.book, 0, "drilling", "x", -(cash(c.book) + (owe ? 50_000 : -300_000)));
+      return standing(c).kind;
+    };
+    expect(dry(true)).toBe("broke");
+    expect(dry(false)).toBe("stranded");
   });
 
   test("selling a well brings in seventy cents on the PV10 dollar", () => {

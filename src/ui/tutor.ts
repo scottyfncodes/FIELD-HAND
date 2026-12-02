@@ -35,6 +35,11 @@ export class Tutor {
     this.root.hidden = true;
   }
 
+  /** Whether a note has been shown (or would never show, with training off). */
+  isDone(id: string): boolean {
+    return !this.enabled || this.seen.has(id);
+  }
+
   get open(): boolean {
     return !this.root.hidden;
   }

@@ -349,14 +349,18 @@ export function standing(c: Company): Standing {
   if (owe > line + 1) {
     if (!pumping) return { kind: "broke", reason: "The loan is past what the bank will lend, and nothing is pumping to pay it down." };
     if (c.cureBy === null) c.cureBy = c.hours + CURE_DAYS * 24;
-    if (c.hours >= c.cureBy) return { kind: "broke", reason: "Ninety days passed and the loan was still past the borrowing base. The bank foreclosed." };
+    // (A hair of tolerance: a fast-forward that lands on the deadline must not fall a float short of it.)
+    if (c.hours >= c.cureBy - 1e-6) return { kind: "broke", reason: "Ninety days passed and the loan was still past the borrowing base. The bank foreclosed." };
     return { kind: "deficient", owe, line, cureBy: c.cureBy, monthly };
   }
   c.cureBy = null;
   if (freePads(c).length === 0) return { kind: "drilled-up" };
   const need = nextWellNeed(c), have = headroom(c);
   if (have < need) {
-    if (!pumping) return { kind: "broke", reason: `There is ${fmtK(have)} to drill with, the next well needs about ${fmtK(need)}, and nothing is pumping.` };
+    // Nothing pumping and not enough to drill: finished. Bankrupt only if it owes the bank.
+    if (!pumping) return debt(c) > 0
+      ? { kind: "broke", reason: `There is ${fmtK(have)} to drill with, the next well needs about ${fmtK(need)}, and nothing is pumping.` }
+      : { kind: "stranded", need, have };
     const months = monthsToAfford(c, need);
     if (months === Infinity && monthsToAfford(c, need, Math.max(price(c), LONG_RUN_PRICE)) === Infinity) return { kind: "stranded", need, have };
     return { kind: "thin", need, have, monthly, months };

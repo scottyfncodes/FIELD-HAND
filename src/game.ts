@@ -40,7 +40,7 @@ const moneyK = (n: number) => (Math.abs(n) >= 1e6 ? `${n < 0 ? "−" : ""}$${(Ma
 const ft = (n: number) => `${Math.round(n).toLocaleString("en-US")} ft`;
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
 const months = (m: number) => (m === Infinity ? "never, at today's price" : m < 1 ? "under a month" : m < 24 ? `about ${Math.ceil(m)} month${Math.ceil(m) === 1 ? "" : "s"}` : `about ${(m / 12).toFixed(1)} years`);
-const TIPS = 8;
+const TIPS = 9;
 
 function newSeed(): string {
   const a = new Uint32Array(2);
@@ -340,6 +340,7 @@ export class Game {
   }
 
   private shootSeismic(): void {
+    if (this.c.k.seismic || this.mode !== "explore" || !this.sheet.classList.contains("show")) return;
     if (headroom(this.c) < COSTS.seismic) {
       this.toast("The bank won't pay for seismic. Not enough cash and credit.", "bad");
       return;
@@ -620,23 +621,20 @@ export class Game {
     if (!this.op?.discovery || this.tutor.open) return;
     const f = FORMATIONS[d.formation]!;
     const nf = FORMATIONS[d.formation + 1];
-    if (nf && d.formation + 1 <= PAY && nf.top - d.tvd < 650 && nf.top - d.tvd > 0 && (d.mwTarget < nf.pore || d.mwTarget > nf.frac)) {
-      this.note("mud", `<b>Mud weight.</b> Keep the white needle inside the green window. The gold bar under the scale is the <em>next</em> rock's window: the ${nf.name} wants ${nf.pore.toFixed(1)}–${nf.frac.toFixed(1)} ppg. Mud takes time to change, so set it now with <b>+</b>.`);
-    } else if (d.kick > 0.3) {
-      this.note("kick", `<b>The well is flowing.</b> The mud is lighter than the rock's pore pressure. Weight up with <b>+</b> past ${f.pore.toFixed(1)} ppg, fast, or it becomes a kick: days and six figures.`);
-    } else if (d.wear >= 0.62) {
-      this.note("wear", `<b>Bit wear.</b> A dull bit drills slowly. A trip for a new one costs hours of rig time at ${money(COSTS.spreadPerHour)} an hour, so run it to about 90% and then <b>Trip for bit</b>.`);
-    } else if (phaseOf(d) !== "lateral" && d.md > d.plan.kop - 320 && d.inc < 3) {
-      this.note("kop", `<b>Kick-off.</b> The mud motor has a bend in it. It steers only while <em>sliding</em>: the string stops turning and the bit drills toward the toolface. Set the dial to <b>HS</b> (high side) and tap the hub to slide. Rotate to hold the angle.`);
-    } else if (!d.landed && d.inc > 18) {
-      this.note("curve", `<b>Surveys.</b> The MWD tool behind the bit reads <b>Inc</b>, the angle from vertical (90° is flat), and <b>Azi</b>, the compass heading. Ride the dashed plan: behind it, slide high side; ahead of it, rotate.`);
-    } else if (d.landed && d.inPay && d.lateralFt > 40) {
-      this.note("land", `<b>Landed.</b> Now geosteer. The gamma strip reads cool (left) in clean pay and hot in shale. A slide <b>HS</b> climbs, <b>LS</b> drops; make small corrections, then rotate. The program wants ${ft(DISCOVERY_MIN_LATERAL)} of lateral.`);
-    } else if (d.landed && !d.inPay && d.lateralFt > 60) {
-      this.note("out", `<b>Out of the pay.</b> The call says which way: out the top, slide <b>LS</b> to drop; out the bottom, slide <b>HS</b> to climb. The solid gold band behind the bit is the pay as the hole logged it.`);
-    } else if (d.lateralFt >= DISCOVERY_MIN_LATERAL) {
-      this.note("td", `<b>The program's footage is in.</b> Every foot more adds oil; every hour more costs rig time. Run on to the setback, or <b>Call TD</b>.`);
-    }
+    // Every note that applies right now, most urgent first; the first one not yet shown is offered.
+    const notes: [boolean, string, string][] = [
+      [!!nf && d.formation + 1 <= PAY && nf.top - d.tvd < 650 && nf.top - d.tvd > 0 && (d.mwTarget < nf.pore || d.mwTarget > nf.frac), "mud",
+        `<b>Mud weight.</b> Keep the white needle inside the green window. The gold bar under the scale is the <em>next</em> rock's window: the ${nf?.name} wants ${nf?.pore.toFixed(1)}–${nf?.frac.toFixed(1)} ppg. Mud takes time to change, so set it now with <b>+</b>.`],
+      [d.kick > 0.3, "kick", `<b>The well is flowing.</b> The mud is lighter than the rock's pore pressure. Weight up with <b>+</b> past ${f.pore.toFixed(1)} ppg, fast, or it becomes a kick: days and six figures.`],
+      [d.wear >= 0.62, "wear", `<b>Bit wear.</b> A dull bit drills slowly. A trip for a new one costs hours of rig time at ${money(COSTS.spreadPerHour)} an hour, so run it to about 90% and then <b>Trip for bit</b>.`],
+      [phaseOf(d) !== "lateral" && d.md > d.plan.kop - 320 && d.inc < 3, "kop", `<b>Kick-off.</b> The mud motor has a bend in it. It steers only while <em>sliding</em>: the string stops turning and the bit drills toward the toolface. Set the dial to <b>HS</b> (high side) and tap the hub to slide. Rotate to hold the angle.`],
+      [!d.landed && d.inc > 18, "curve", `<b>Surveys.</b> The MWD tool behind the bit reads <b>Inc</b>, the angle from vertical (90° is flat), and <b>Azi</b>, the compass heading. Ride the dashed plan: behind it, slide high side; ahead of it, rotate.`],
+      [d.landed && d.inPay && d.lateralFt > 40, "land", `<b>Landed.</b> Now geosteer. The gamma strip reads cool (left) in clean pay and hot in shale. A slide <b>HS</b> climbs, <b>LS</b> drops; make small corrections, then rotate. The program wants ${ft(DISCOVERY_MIN_LATERAL)} of lateral.`],
+      [d.landed && !d.inPay && d.lateralFt > 60, "out", `<b>Out of the pay.</b> The call says which way: out the top, slide <b>LS</b> to drop; out the bottom, slide <b>HS</b> to climb. The solid gold band behind the bit is the pay as the hole logged it.`],
+      [d.lateralFt >= DISCOVERY_MIN_LATERAL, "td", `<b>The program's footage is in.</b> Every foot more adds oil; every hour more costs rig time. Run on to the setback, or <b>Call TD</b>.`],
+    ];
+    const next = notes.find(([applies, id]) => applies && !this.tutor.isDone(id));
+    if (next) this.note(next[1], next[2]);
   }
 
   private drillEvent(ev: DrillEvent, d: Drill): void {
@@ -756,8 +754,9 @@ export class Game {
   }
 
   private complete(producing: boolean): void {
-    const d = this.drill!;
-    const op = this.op!;
+    if (!this.drill || !this.op || this.mode !== "result") return;
+    const d = this.drill;
+    const op = this.op;
     this.mode = "production";
     const w = finishWell(this.c, op, d, producing);
     this.drill = null;

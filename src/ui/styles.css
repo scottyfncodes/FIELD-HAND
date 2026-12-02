@@ -175,6 +175,8 @@ button { font: inherit; color: inherit; }
 .drilling .sheet { --top: var(--safe-t); }
 .scrim { position: absolute; inset: 0; background: rgba(14, 9, 6, 0.6); opacity: 0; transition: opacity 0.25s; }
 .overlaid .scrim { opacity: 1; pointer-events: auto; }
+/* A sheet on its way out takes no taps (its buttons would otherwise stay live through the fade). */
+.sheet:not(.show), .sheet:not(.show) * { pointer-events: none !important; }
 .sheet.show { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition: opacity 0.35s, transform 0.35s; }
 .sheet .scroll {
   flex: 1 1 auto;
