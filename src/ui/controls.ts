@@ -20,7 +20,7 @@ export class Lever {
   onDetent: () => void = () => {};
   private lastDetent = -1;
 
-  constructor(label: string, private fmt: (v: number) => string, initial: number, private markLabels: [string, string] = ["", ""]) {
+  constructor(label: string, private fmt: (v: number) => string, initial: number, private markLabels: [string, string] = ["", ""], short = label) {
     this.value = initial;
     this.root = el("div", "lever");
     this.readout = el("div", "lever-readout");
@@ -35,7 +35,8 @@ export class Lever {
     const hi = el("div", "lever-mark hi", markLabels[1]);
     const lo = el("div", "lever-mark lo", markLabels[0]);
     this.track.append(this.fill, this.handle);
-    this.root.append(el("div", "ctl-label", label), this.readout, hi, this.track, lo);
+    // Phones show the short name (WOB): a driller's own word, and it fits.
+    this.root.append(el("div", "ctl-label", `<span class="long">${label}</span><span class="short">${short}</span>`), this.readout, hi, this.track, lo);
     this.root.setAttribute("role", "slider");
     this.root.setAttribute("aria-label", label);
     this.root.tabIndex = 0;
@@ -88,7 +89,7 @@ export class Lever {
   }
 }
 
-/** A dial: drag around the ring to set an angle; the hub is a button. */
+/** A dial: drag around the ring to set an angle; the hub is a button or a readout. */
 export class Dial {
   readonly root: HTMLElement;
   readonly hub: HTMLButtonElement;
@@ -108,10 +109,7 @@ export class Dial {
       t.style.transform = `rotate(${i * 10}deg)`;
       this.ring.appendChild(t);
     }
-    labels.forEach((l, i) => {
-      const s = el("b", `dial-lab l${i}`, l);
-      this.ring.appendChild(s);
-    });
+    labels.forEach((l, i) => this.ring.appendChild(el("b", `dial-lab l${i}`, l)));
     this.needle = el("div", "dial-needle");
     this.ring.appendChild(this.needle);
     this.hub = el("button", "dial-hub", hubLabel);
@@ -124,7 +122,7 @@ export class Dial {
       this.set(a, true);
     };
     this.ring.addEventListener("pointerdown", (e) => {
-      if ((e.target as HTMLElement) === this.hub) return;
+      if ((e.target as HTMLElement).closest("button")) return;
       dragging = true;
       this.ring.setPointerCapture(e.pointerId);
       set(e);

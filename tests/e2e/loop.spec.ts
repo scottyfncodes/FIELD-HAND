@@ -94,9 +94,29 @@ test("drilling controls answer touch and keys; the menu pauses the rig", async (
   const box = (await track.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.1);
   await expect(wob.locator(".lever-readout")).toHaveText(/5\d klb/);
-  const hub = page.locator(".dial-hub");
-  await hub.click();
-  await expect(hub).toHaveText("SLIDING");
+  // Rotate / slide is its own big switch; the hub reads the toolface in a driller's words.
+  const slide = page.locator(".sw-slide");
+  await slide.click();
+  await expect(slide).toHaveAttribute("aria-pressed", "true");
+  await expect(slide).toHaveText("Sliding");
+  await expect(page.locator(".lever").nth(1)).toHaveClass(/disabled/);
+  const hub = page.locator(".drillhud .dial-hub");
+  await page.getByRole("button", { name: "Toolface 90R", exact: true }).click();
+  await expect(hub).toHaveText("90R");
+  await page.getByRole("button", { name: /Toolface 15 degrees left/ }).click();
+  await expect(hub).toHaveText("75R");
+  await page.getByRole("button", { name: "Toolface LS", exact: true }).click();
+  await expect(hub).toHaveText("LS");
+  // Every console control is at least a thumb wide and tall.
+  for (const sel of [".sw-slide", ".sw-rotate", ".mudbtn", ".tfnudge", ".tfpreset", ".btns .btn", ".hudmenu"]) {
+    for (const b of await page.locator(sel).all()) {
+      const r = (await b.boundingBox())!;
+      expect(r.height, sel).toBeGreaterThanOrEqual(44);
+      expect(r.width, sel).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await page.locator(".sw-rotate").click();
+  await expect(page.locator(".sw-rotate")).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("=");
   await expect(page.locator(".mudhead b")).toContainText("→ 9.1");
   await page.locator(".hudmenu").click();
