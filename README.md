@@ -47,6 +47,10 @@ Cozy atmosphere. Ruthless economics.
    then the bank forecloses. A company that can never pay for another well is out of the business.
    Every ending has a full summary and a way to start again.
 
+10. **Saved as you go.** The company saves itself all the time, including mid-well. **Resume
+    company** on the title screen picks up exactly where you stopped, after a reload or after closing
+    the app (`src/save.ts`).
+
 The numbers behind the balance, and the playtest that led to it, are in
 [docs/ECONOMY.md](docs/ECONOMY.md). What comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 

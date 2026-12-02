@@ -146,6 +146,10 @@ button { font: inherit; color: inherit; }
 .title h1 { margin: 6px 0 0; font-family: var(--display); font-weight: 800; font-size: clamp(64px, 15vw, 132px); line-height: 0.9; letter-spacing: 0.035em; color: #fbf0dc; text-shadow: 0 2px 0 rgba(60, 30, 15, 0.35), 0 10px 40px rgba(40, 20, 10, 0.45); }
 .title .subtitle { margin-top: 6px; font-size: 18px; font-weight: 700; letter-spacing: 0.6em; text-transform: uppercase; color: var(--brass); padding-left: 0.6em; }
 .title p { margin: 22px auto 26px; font-size: 18px; line-height: 1.4; color: rgba(255, 242, 222, 0.92); max-width: 30em; font-weight: 500; }
+.title-actions { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.title-actions .btn { min-width: min(300px, 100%); }
+.title-actions .btn.big small { font-size: 12.5px; letter-spacing: 0.03em; text-transform: none; margin-top: 3px; opacity: 0.85; }
+.title-note { margin: 0 auto !important; max-width: 26em; font-size: 15px !important; line-height: 1.35 !important; color: rgba(255, 238, 210, 0.82) !important; }
 .title .fine { margin-top: 16px; font-size: 13px; color: rgba(255, 238, 210, 0.6); letter-spacing: 0.04em; }
 
 /* ── Bottom sheet: the body scrolls, the actions stay pinned and reachable. */
@@ -512,6 +516,10 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 
 /* Short landscape phones: the deck goes to the side. */
 @media (max-height: 520px) and (orientation: landscape) {
+  .title { overflow-y: auto; align-items: start; padding-top: max(16px, var(--safe-t)); }
+  .title h1 { font-size: min(96px, 20vh); }
+  .title p { margin: 10px auto 14px; font-size: 16px; }
+  .title-actions { flex-direction: row; justify-content: center; flex-wrap: wrap; }
   .topbar { padding-top: 6px; padding-bottom: 6px; }
   .sheet, .sheet.tall { max-height: var(--sheet-room); }
   .sheet .scroll { padding: 14px 18px 10px; }

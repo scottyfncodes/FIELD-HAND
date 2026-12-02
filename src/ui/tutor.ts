@@ -40,6 +40,15 @@ export class Tutor {
     return !this.enabled || this.seen.has(id);
   }
 
+  /** The notes already shown, for the save; and restoring them. */
+  seenIds(): string[] {
+    return [...this.seen];
+  }
+
+  markSeen(ids: string[]): void {
+    for (const id of ids) this.seen.add(id);
+  }
+
   get open(): boolean {
     return !this.root.hidden;
   }
