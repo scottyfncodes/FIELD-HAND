@@ -438,10 +438,10 @@ export class World {
 
   // ── Building the field
 
-  buildRoad(id: string, dur: number, done: () => void): void {
+  /** The lease road and the caliche pad, laid out (not yet grown). */
+  private roadAndPad(id: string): { road: Road; pad: THREE.Mesh } {
     const p = this.pads.get(id)!;
     const road = Road.caliche(this.terrain, PAD_ROUTES[id]!);
-    road.setGrowth(0);
     this.adopt(road.mesh);
     this.scene.add(road.mesh);
     p.road = road;
@@ -452,10 +452,16 @@ export class World {
     const pad = new THREE.Mesh(padGeo, new THREE.MeshStandardMaterial({ color: 0xcdb892, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }));
     pad.position.set(p.x, p.y - 0.02, p.z);
     pad.receiveShadow = true;
-    pad.scale.set(0.01, 1, 0.01);
     this.adopt(pad);
     this.scene.add(pad);
     p.pad = pad;
+    return { road, pad };
+  }
+
+  buildRoad(id: string, dur: number, done: () => void): void {
+    const { road, pad } = this.roadAndPad(id);
+    road.setGrowth(0);
+    pad.scale.set(0.01, 1, 0.01);
     this.tween(dur, (f) => {
       road.setGrowth(f);
       const s = clamp01((f - 0.6) / 0.4);
@@ -497,14 +503,19 @@ export class World {
     });
   }
 
-  private raiseRig(p: PadView, done: () => void): void {
+  private newRig(p: PadView): Rig {
     const rig = new Rig();
     rig.group.position.set(p.x, p.y, p.z);
     rig.group.rotation.y = -Math.PI / 2 + 0.35;
-    rig.group.scale.setScalar(0.01);
     this.adopt(rig.group);
     this.scene.add(rig.group);
     p.rig = rig;
+    return rig;
+  }
+
+  private raiseRig(p: PadView, done: () => void): void {
+    const rig = this.newRig(p);
+    rig.group.scale.setScalar(0.01);
     this.tween(0.6, (f) => rig.group.scale.setScalar(Math.max(0.01, easeOutBack(f))));
     setTimeout(() => this.tween(2.6, (f) => rig.setRaise(f), done), 700);
   }
@@ -528,24 +539,29 @@ export class World {
     else this.plug(p, done);
   }
 
-  private placeJack(p: PadView, done: () => void): void {
+  private newJack(p: PadView): THREE.Group {
     const jack = new Pumpjack(p.x * 0.7, 0.85 + Math.abs((p.x * 13.7) % 0.3));
     const grp = new THREE.Group();
     grp.add(jack.group);
     grp.position.set(p.x - 1.4, p.y, p.z + 0.3);
     grp.rotation.y = 0.35;
-    grp.scale.setScalar(0.01);
     this.adopt(grp);
     this.scene.add(grp);
     p.jack = jack;
     p.jackGroup = grp;
+    return grp;
+  }
+
+  private placeJack(p: PadView, done: () => void): void {
+    const grp = this.newJack(p);
+    grp.scale.setScalar(0.01);
     if (p.pad) this.tween(0.8, (f) => p.pad!.scale.set(1 - 0.25 * f, 1, 1 - 0.25 * f));
     setTimeout(() => this.tween(0.9, (f) => grp.scale.setScalar(Math.max(0.01, easeOutBack(f) * 1.6)), () => {
       this.ensureBattery(() => this.layFlowline(p, done));
     }), 600);
   }
 
-  private plug(p: PadView, done: () => void): void {
+  private newPlug(p: PadView): THREE.Mesh {
     const b = new Baker();
     b.cyl(0x6c6a66, 0.08, 0.28, 0, 0.14, 0, 6);
     b.cyl(0x6c6a66, 0.12, 0.05, 0, 0.29, 0, 6);
@@ -553,14 +569,19 @@ export class World {
     b.box(0xe9e0cc, 0.42, 0.24, 0.02, 0.5, 0.64, 0);
     const m = b.mesh();
     m.position.set(p.x, p.y, p.z);
-    m.scale.setScalar(0.01);
     this.adopt(m);
     this.scene.add(m);
     p.plugged = m;
+    return m;
+  }
+
+  private plug(p: PadView, done: () => void): void {
+    const m = this.newPlug(p);
+    m.scale.setScalar(0.01);
     this.tween(0.8, (f) => m.scale.setScalar(Math.max(0.01, easeOutBack(f) * 1.3)), done);
   }
 
-  private ensureBattery(done: () => void): void {
+  private ensureBattery(done: () => void, instant = false): void {
     if (this.battery) return done();
     const road = Road.caliche(this.terrain, BATTERY_ROUTE);
     this.adopt(road.mesh);
@@ -574,10 +595,14 @@ export class World {
     this.adopt(bat.group);
     this.scene.add(bat.group);
     this.battery = bat;
+    if (instant) {
+      bat.group.scale.setScalar(1);
+      return done();
+    }
     this.tween(1.2, (f) => { road.setGrowth(f); bat.group.scale.setScalar(Math.max(0.01, easeOutBack(clamp01((f - 0.3) / 0.7)))); }, done);
   }
 
-  private layFlowline(p: PadView, done: () => void): void {
+  private layFlowline(p: PadView, done: () => void, instant = false): void {
     // Along the lease road, a little to one side, to the battery.
     const route = densify([...PAD_ROUTES[p.id]!].reverse().slice(0, -2).concat([BATTERY_AT]), 0.4);
     const pts = [new THREE.Vector3(p.x - 0.2, p.y + 0.12, p.z + 0.4), ...route.map(([x, z]) => new THREE.Vector3(x + 0.45, this.terrain.heightAt(x + 0.45, z) + 0.07, z + 0.2))];
@@ -589,7 +614,28 @@ export class World {
     this.scene.add(mesh);
     p.flowline = mesh;
     const total = geo.index ? geo.index.count : geo.getAttribute("position").count;
+    if (instant) return done();
     this.tween(1.6, (f) => geo.setDrawRange(0, Math.floor((total * f) / 6) * 6), done);
+  }
+
+  /**
+   * Put a pad's works on the lease at once, as a saved company left them: the road and pad, and the
+   * rig on it, or the pumpjack, flowline and battery, or a plugged hole's marker. No trucks, no tweens.
+   */
+  restorePad(id: string, state: "rig" | "producing" | "plugged"): void {
+    const p = this.pads.get(id)!;
+    if (p.road) return;
+    this.roadAndPad(id);
+    p.stakes.visible = false;
+    if (state === "rig") {
+      this.newRig(p).setRaise(1);
+    } else if (state === "producing") {
+      this.newJack(p).scale.setScalar(1.6);
+      p.pad!.scale.set(0.75, 1, 0.75);
+      this.ensureBattery(() => this.layFlowline(p, () => {}, true), true);
+    } else {
+      this.newPlug(p).scale.setScalar(1.3);
+    }
   }
 
   /** Pull back to take in a pad and the battery together. */
