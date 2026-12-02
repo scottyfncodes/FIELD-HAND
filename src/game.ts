@@ -1402,9 +1402,14 @@ class DrillHud {
   private btnTrip: HTMLButtonElement;
   private btnTD: HTMLButtonElement;
   private btnSurface: HTMLButtonElement;
+  private slideSw: { root: HTMLElement; rotate: HTMLButtonElement; slide: HTMLButtonElement };
   private mudVal = el("b");
   private actions: DrillActions | null = null;
-  private slideBtn: HTMLButtonElement;
+  /** The dial's hub: the toolface in a directional driller's words (HS, 30R, LS, 60L). */
+  private tfHub: HTMLButtonElement;
+  private tfLeft!: HTMLButtonElement;
+  private tfRight!: HTMLButtonElement;
+  private tfPresets!: HTMLElement;
   private flashF = -1;
   private flashT = 0;
   private headEls!: Record<"name" | "phase" | "md" | "tvd" | "inc" | "azi" | "day" | "well" | "cash", HTMLElement> & { cashCell: HTMLElement; wellCell: HTMLElement };
@@ -1414,16 +1419,50 @@ class DrillHud {
   private mudEls!: { win: HTMLElement; next: HTMLElement; mw: HTMLElement; tgt: HTMLElement };
 
   constructor(private sound: Sound, private world: World, private onMenu: () => void) {
-    this.wob = new Lever("Weight on bit", (v) => `${Math.round(v * 60)} klb`, 0.35, ["0", "60"]);
+    this.wob = new Lever("Weight on bit", (v) => `${Math.round(v * 60)} klb`, 0.35, ["0", "60"], "WOB");
     this.rpm = new Lever("Rotary", (v) => `${Math.round(v * 180)} rpm`, 0.5, ["0", "180"]);
-    this.dial = new Dial(["HS", "R", "LS", "L"], 0, 5, "ROTATE");
-    this.slideBtn = this.dial.hub;
+    this.dial = new Dial(["HS", "R", "LS", "L"], 0, 5, "HS");
+    this.tfHub = this.dial.hub;
+    this.tfHub.disabled = true;
+    this.tfHub.setAttribute("aria-label", "Toolface");
     for (const l of [this.wob, this.rpm]) l.onDetent = () => this.sound.click();
     this.dial.onDetent = () => this.sound.click();
     this.wob.onChange = (v) => { if (this.d) this.d.wob = v; };
     this.rpm.onChange = (v) => { if (this.d) this.d.rpm = v; };
-    this.dial.onChange = (a) => { if (this.d) this.d.toolface = a; };
-    this.slideBtn.onclick = () => this.toggleSlide();
+    this.dial.onChange = (a) => {
+      if (this.d) this.d.toolface = a;
+      setText(this.tfHub, toolfaceName(a));
+    };
+    // Rotate or slide: the console's most important switch, big, and where the thumb is.
+    const sw = el("div", "slideswitch");
+    sw.setAttribute("role", "group");
+    sw.setAttribute("aria-label", "Rotate or slide");
+    const rotate = el("button", "sw-rotate", "Rotate");
+    const slide = el("button", "sw-slide", "Slide");
+    rotate.type = slide.type = "button";
+    rotate.onclick = () => { if (this.d?.slide) this.toggleSlide(); };
+    slide.onclick = () => { if (this.d && !this.d.slide) this.toggleSlide(); };
+    sw.append(rotate, slide);
+    this.slideSw = { root: sw, rotate, slide };
+    // Fifteen degrees either way, for a toolface set without dragging the ring.
+    const nudge = (dir: -1 | 1) => {
+      const b = el("button", `tfnudge ${dir < 0 ? "left" : "right"}`, `<span>${dir < 0 ? "‹" : "›"}</span><small>15°</small>`);
+      b.type = "button";
+      b.setAttribute("aria-label", `Toolface 15 degrees ${dir < 0 ? "left" : "right"}`);
+      b.onclick = () => this.dial.set(this.dial.angle + dir * 15, true);
+      return b;
+    };
+    this.tfLeft = nudge(-1);
+    this.tfRight = nudge(1);
+    // One tap to the four quarters, the way they are called on the floor.
+    this.tfPresets = el("div", "tfpresets");
+    for (const [label, a] of [["HS", 0], ["90R", 90], ["LS", 180], ["90L", 270]] as const) {
+      const b = el("button", "tfpreset", label);
+      b.type = "button";
+      b.setAttribute("aria-label", `Toolface ${label}`);
+      b.onclick = () => this.dial.set(a, true);
+      this.tfPresets.appendChild(b);
+    }
 
     const g = (key: string, label: string) => {
       const cell = el("div", `gauge g-${key}`);
@@ -1467,7 +1506,7 @@ class DrillHud {
 
     this.btnTrip = el("button", "btn small", "Trip for bit");
     this.btnTD = el("button", "btn small primary", "Call TD");
-    this.btnSurface = el("button", "btn small ghost", "Surface");
+    this.btnSurface = el("button", "hudmenu hudview", "Surface");
     for (const b of [this.btnTrip, this.btnTD, this.btnSurface]) b.type = "button";
     this.btnTrip.onclick = () => this.actions?.trip();
     this.btnTD.onclick = () => this.actions?.td();
@@ -1480,9 +1519,11 @@ class DrillHud {
     side.append(el("div", "fig", "<span>Plan view</span>"), this.planView.canvas, el("div", "fig", "<span>Gamma ray</span><em>API</em>"), this.gamma.canvas);
     const console = el("div", "console");
     const mid = el("div", "mid");
-    mid.append(this.dial.root, el("div", "ctl-label", "Toolface · tap hub to slide"));
+    const tfRow = el("div", "tfrow");
+    tfRow.append(this.tfLeft, this.dial.root, this.tfRight);
+    mid.append(el("div", "ctl-label", "Toolface"), tfRow, this.tfPresets);
     const right = el("div", "btns");
-    right.append(this.btnTrip, this.btnTD, this.btnSurface);
+    right.append(this.btnTrip, this.slideSw.root, this.btnTD);
     console.append(this.wob.root, mid, this.rpm.root);
     const deck = el("div", "deck");
     deck.append(this.gauges, this.mudBar, console, right);
@@ -1499,10 +1540,11 @@ class DrillHud {
     this.wob.set(d.wob);
     this.rpm.set(d.rpm);
     this.dial.set(d.toolface);
+    setText(this.tfHub, toolfaceName(d.toolface));
     this.setSlide(d.slide);
     this.head.innerHTML = `
       <div class="well"><b></b><span></span></div>
-      <button class="hudmenu" type="button" aria-label="Menu">Menu</button>
+      <span class="hudtools"><button class="hudmenu" type="button" aria-label="Menu">Menu</button></span>
       <div class="nums">
         <div><span>MD</span><b></b></div>
         <div><span>TVD</span><b></b></div>
@@ -1513,6 +1555,7 @@ class DrillHud {
         <div class="cashcell"><span>Cash</span><b></b></div>
       </div>`;
     (this.head.querySelector(".hudmenu") as HTMLButtonElement).onclick = () => this.onMenu();
+    this.head.querySelector(".hudtools")!.prepend(this.btnSurface);
     const bs = this.head.querySelectorAll("b");
     this.headEls = {
       name: bs[0]!, phase: this.head.querySelector(".well span")!, md: bs[1]!, tvd: bs[2]!, inc: bs[3]!, azi: bs[4]!, day: bs[5]!, well: bs[6]!, cash: bs[7]!,
@@ -1567,8 +1610,12 @@ class DrillHud {
 
   private setSlide(on: boolean): void {
     if (this.d) this.d.slide = on;
-    this.slideBtn.textContent = on ? "SLIDING" : "ROTATE";
-    this.slideBtn.classList.toggle("on", on);
+    const { root, rotate, slide } = this.slideSw;
+    root.classList.toggle("sliding", on);
+    rotate.setAttribute("aria-pressed", String(!on));
+    slide.setAttribute("aria-pressed", String(on));
+    slide.textContent = on ? "Sliding" : "Slide";
+    this.tfHub.classList.toggle("on", on);
     this.rpm.setDisabled(on);
   }
 
@@ -1595,10 +1642,13 @@ class DrillHud {
 
   frame(d: Drill, dt: number, cashNow: number, wellCost: number, capped: boolean, room: number): void {
     // Keep the controls honest if the sim changed them (a trip ends a slide; the autodriller drives).
-    if (d.slide !== this.slideBtn.classList.contains("on")) this.setSlide(d.slide);
+    if (d.slide !== this.slideSw.root.classList.contains("sliding")) this.setSlide(d.slide);
     this.wob.set(d.wob);
     this.rpm.set(d.rpm);
     this.dial.set(d.toolface);
+    setText(this.tfHub, toolfaceName(d.toolface));
+    const busyNow = d.status !== "drilling";
+    this.slideSw.rotate.disabled = this.slideSw.slide.disabled = busyNow;
     const f = FORMATIONS[d.formation]!;
     const phase = phaseOf(d);
     const busy = d.status !== "drilling";
@@ -1685,6 +1735,14 @@ class DrillHud {
       e.classList.toggle("flash", this.flashT > 0 && a.formation === this.flashF);
     });
   }
+}
+
+/** A toolface the way a directional driller says it: HS, 30R, LS, 60L. */
+function toolfaceName(a: number): string {
+  a = ((Math.round(a) % 360) + 360) % 360;
+  if (a === 0) return "HS";
+  if (a === 180) return "LS";
+  return a < 180 ? `${a}R` : `${360 - a}L`;
 }
 
 function phaseName(p: string, d: Drill): string {

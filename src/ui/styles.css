@@ -314,16 +314,17 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 
 /* ── Controls: lever and dial */
 
-.ctl-label { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--paper-3); font-weight: 600; text-align: center; white-space: nowrap; }
+.ctl-label { font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--paper-3); font-weight: 600; text-align: center; white-space: nowrap; }
 .lever { pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 92px; touch-action: none; }
-.lever-readout { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--paper); }
+.ctl-label .short { display: none; }
+.lever-readout { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--paper); }
 .lever-mark { font-size: 10px; color: var(--paper-3); letter-spacing: 0.1em; }
-.lever-track { position: relative; width: 56px; height: 132px; border-radius: 4px; background: linear-gradient(90deg, #120d0a, #2a211a 50%, #120d0a); border: 1px solid rgba(234, 223, 198, 0.2); cursor: ns-resize; touch-action: none; }
+.lever-track { position: relative; width: 60px; height: 140px; border-radius: 4px; background: linear-gradient(90deg, #120d0a, #2a211a 50%, #120d0a); border: 1px solid rgba(234, 223, 198, 0.2); cursor: ns-resize; touch-action: none; }
 .lever-track::before { content: ""; position: absolute; left: 50%; top: 8px; bottom: 8px; width: 4px; transform: translateX(-50%); background: #0b0806; border-radius: 2px; }
 .lever-fill { position: absolute; left: 50%; bottom: 0; width: 4px; transform: translateX(-50%); background: linear-gradient(to top, var(--brass), #ffdf9e); border-radius: 2px; max-height: calc(100% - 8px); }
 .notch { position: absolute; right: 4px; width: 6px; height: 1px; background: rgba(234, 223, 198, 0.3); }
 .notch.major { width: 10px; background: rgba(234, 223, 198, 0.5); }
-.lever-handle { position: absolute; left: 50%; width: 50px; height: 22px; transform: translate(-50%, 50%); border-radius: 3px; background: linear-gradient(#e9d3a3, #b88d45 55%, #8d6a30); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+.lever-handle { position: absolute; left: 50%; width: 58px; height: 30px; transform: translate(-50%, 50%); border-radius: 3px; background: linear-gradient(#e9d3a3, #b88d45 55%, #8d6a30); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
 .lever-handle span { position: absolute; left: 8px; right: 8px; top: 50%; height: 2px; margin-top: -1px; background: rgba(60, 40, 15, 0.6); }
 .lever.disabled { opacity: 0.4; }
 .lever.disabled .lever-track { cursor: not-allowed; }
@@ -333,7 +334,7 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 .dial .tick { position: absolute; left: 50%; top: 0; width: 1px; height: 50%; transform-origin: 50% 100%; }
 .dial .tick::before { content: ""; position: absolute; left: 0; top: 3px; width: 1px; height: 5px; background: rgba(234, 223, 198, 0.3); }
 .dial .tick.major::before { height: 9px; width: 2px; left: -0.5px; background: rgba(234, 223, 198, 0.6); }
-.dial-lab { position: absolute; font-size: 11px; font-weight: 700; color: var(--paper-2); letter-spacing: 0.06em; }
+.dial-lab { position: absolute; font-size: 12px; font-weight: 700; color: var(--paper-2); letter-spacing: 0.06em; }
 .dial-lab.l0 { top: 13px; left: 50%; transform: translateX(-50%); color: var(--gold); }
 .dial-lab.l1 { right: 12px; top: 50%; transform: translateY(-50%); }
 .dial-lab.l2 { bottom: 13px; left: 50%; transform: translateX(-50%); }
@@ -343,6 +344,25 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 .dial-hub { pointer-events: auto; position: absolute; left: 50%; top: 50%; width: 58%; height: 58%; transform: translate(-50%, -50%); border-radius: 50%; border: 1px solid rgba(234, 223, 198, 0.35); background: radial-gradient(circle at 40% 35%, #3a2e25, #1a1410); color: var(--paper-2); font-weight: 700; font-size: 13px; letter-spacing: 0.1em; cursor: pointer; display: grid; place-items: center; }
 .dial-hub.on { background: radial-gradient(circle at 40% 35%, #c9493a, #7d241b); border-color: #e0574a; color: #fff; box-shadow: 0 0 18px rgba(224, 87, 74, 0.45); }
 .dial-hub:disabled { cursor: default; color: var(--paper); font-size: 16px; }
+.mid .dial-hub:disabled { font-size: 22px; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
+.mid .dial-hub.on { color: #fff; }
+
+/* Toolface nudges and the rotate / slide switch: big, plain, thumb-sized. */
+.tfrow { display: flex; align-items: center; gap: 10px; }
+.tfpresets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: 100%; margin-top: 6px; }
+.tfpreset { pointer-events: auto; min-height: 44px; min-width: 44px; padding: 0 4px; border-radius: var(--r); border: 1px solid rgba(243, 233, 214, 0.38); background: rgba(243, 233, 214, 0.04); color: var(--paper); font-family: var(--ui); font-size: 16px; font-weight: 700; letter-spacing: 0.04em; cursor: pointer; }
+.tfpreset:first-child { color: var(--gold); }
+.tfpreset:active { background: rgba(255, 198, 90, 0.18); }
+.tfnudge { pointer-events: auto; width: 50px; height: 66px; border-radius: var(--r); border: 1px solid rgba(243, 233, 214, 0.38); background: rgba(243, 233, 214, 0.04); color: var(--paper); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; }
+.tfnudge span { font-size: 34px; line-height: 0.7; font-weight: 500; }
+.tfnudge small { font-size: 12px; font-weight: 700; color: var(--paper-2); }
+.tfnudge:active { background: rgba(243, 233, 214, 0.14); }
+.slideswitch { pointer-events: auto; display: grid; grid-template-columns: 1fr 1fr; border: 1px solid rgba(243, 233, 214, 0.45); border-radius: var(--r); overflow: hidden; min-width: 220px; }
+.slideswitch button { min-height: 56px; border: 0; background: transparent; color: var(--paper-2); font-family: var(--ui); font-size: 17px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; }
+.slideswitch button + button { border-left: 1px solid rgba(243, 233, 214, 0.3); }
+.slideswitch .sw-rotate[aria-pressed="true"] { background: rgba(217, 174, 90, 0.24); color: var(--paper); box-shadow: inset 0 -4px 0 var(--brass); }
+.slideswitch .sw-slide[aria-pressed="true"] { background: var(--oxblood); color: #fff; box-shadow: inset 0 -4px 0 #e0574a; }
+.slideswitch button:disabled { opacity: 0.4; cursor: default; }
 
 /* ── Drilling HUD */
 
@@ -358,7 +378,7 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 .dtop .well b { font-family: var(--display); font-weight: 800; font-size: 20px; letter-spacing: 0.03em; white-space: nowrap; }
 .dtop .well span { font-size: 13px; color: var(--brass); letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dtop .nums { display: flex; gap: 16px; margin-left: auto; }
-.hudmenu { pointer-events: auto; order: 3; background: none; border: 1px solid var(--rule); color: var(--paper-2); border-radius: var(--r); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; min-height: 36px; min-width: 44px; padding: 4px 10px; cursor: pointer; }
+.hudmenu { pointer-events: auto; order: 3; background: none; border: 1px solid rgba(243, 233, 214, 0.32); color: var(--paper); border-radius: var(--r); font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 600; min-height: 44px; min-width: 52px; padding: 4px 12px; cursor: pointer; }
 .dtop .nums .capped b { color: var(--ok); }
 .dtop .nums div { display: flex; flex-direction: column; align-items: flex-end; }
 .dtop .nums span { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--paper-3); font-weight: 600; }
@@ -367,8 +387,8 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 .coach {
   position: absolute; top: calc(58px + var(--safe-t)); left: 50%; transform: translateX(-50%);
   width: min(640px, calc(100% - 24px)); text-align: center;
-  font-size: 15px; line-height: 1.3; color: var(--paper-2);
-  background: rgba(26, 20, 16, 0.72); padding: 7px 12px; border-radius: var(--r);
+  font-size: 16px; line-height: 1.3; color: var(--paper-2);
+  background: rgba(26, 20, 16, 0.78); padding: 7px 12px; border-radius: var(--r);
 }
 .coach b { color: var(--paper); font-weight: 600; }
 .side { position: absolute; right: 12px; top: calc(110px + var(--safe-t)); width: 150px; display: flex; flex-direction: column; gap: 4px; }
@@ -392,8 +412,8 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 }
 .gauges { grid-area: gauges; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .gauge { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 6px; }
-.gauge span { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--paper-3); font-weight: 600; }
-.gauge b { font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+.gauge span { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--paper-3); font-weight: 600; }
+.gauge b { font-size: 16px; font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
 .gtrack { grid-column: 1 / -1; height: 5px; background: rgba(234, 223, 198, 0.1); border-radius: 3px; overflow: hidden; margin-top: 3px; }
 /* Bars scale rather than resize, so a moving gauge never triggers a layout. */
 .gtrack i { display: block; height: 100%; width: 100%; background: var(--ok); border-radius: 3px; transform-origin: 0 50%; transform: scaleX(0); transition: transform 0.15s linear; }
@@ -403,13 +423,13 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 .gauge.bad b { color: var(--bad); }
 .gauge.bad .gtrack i { background: var(--bad); }
 .mud { grid-area: mud; }
-.mudhead { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--paper-3); font-weight: 600; }
-.mudhead b { font-size: 14px; letter-spacing: 0.02em; text-transform: none; color: var(--paper); font-variant-numeric: tabular-nums; }
+.mudhead { display: flex; justify-content: space-between; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--paper-3); font-weight: 600; }
+.mudhead b { font-size: 16px; letter-spacing: 0.02em; text-transform: none; color: var(--paper); font-variant-numeric: tabular-nums; }
 .mud.bad .mudhead b { color: var(--bad); }
 .mudrow { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
-.mudbtn { pointer-events: auto; width: 44px; height: 34px; border-radius: var(--r); border: 1px solid rgba(243, 233, 214, 0.4); background: transparent; color: var(--paper); font-size: 20px; font-weight: 600; cursor: pointer; }
+.mudbtn { pointer-events: auto; width: 56px; height: 46px; border-radius: var(--r); border: 1px solid rgba(243, 233, 214, 0.45); background: transparent; color: var(--paper); font-size: 26px; font-weight: 600; cursor: pointer; }
 .mudbtn:active { background: rgba(243, 233, 214, 0.1); }
-.mudscale { position: relative; flex: 1; height: 16px; background: rgba(224, 87, 74, 0.16); border-radius: 2px; }
+.mudscale { position: relative; flex: 1; height: 20px; background: rgba(224, 87, 74, 0.16); border-radius: 2px; }
 .mudscale .win { position: absolute; top: 0; bottom: 0; background: rgba(169, 183, 122, 0.5); border-left: 1px solid var(--ok); border-right: 1px solid var(--ok); }
 .mudscale .win.next { top: auto; bottom: -5px; height: 3px; background: rgba(255, 198, 90, 0.75); border: 0; }
 .mudscale .mw { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1.5px; background: var(--paper); border-radius: 1px; box-shadow: 0 0 6px rgba(0, 0, 0, 0.6); }
@@ -417,6 +437,9 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 .console { grid-area: console; display: flex; justify-content: center; align-items: flex-end; gap: 22px; }
 .console .mid { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .btns { grid-area: btns; display: flex; flex-direction: column; gap: 8px; }
+.btns .btn { min-height: 48px; font-size: 14px; }
+.hudtools { display: flex; gap: 6px; order: 3; }
+.hudtools .hudmenu { order: 0; }
 .btns .btn.ready { box-shadow: 0 0 0 2px rgba(255, 198, 90, 0.5); }
 .drillhud.busy .console { opacity: 0.45; }
 
@@ -472,7 +495,8 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 
   .dtop { gap: 4px 8px; padding: calc(6px + var(--safe-t)) 10px 6px; flex-wrap: wrap; }
   .dtop .well { flex: 1; }
-  .hudmenu { order: 0; min-height: 34px; }
+  .hudtools { order: 0; }
+  .hudmenu { min-height: 44px; padding: 4px 10px; }
   .dtop .nums { order: 2; }
   .dtop .well b { font-size: 16px; }
   .dtop .well span { font-size: 12px; }
@@ -480,7 +504,7 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
   .dtop .nums div { align-items: flex-start; }
   .dtop .nums .wide { display: none; }
   .dtop .nums b { font-size: 15px; }
-  .coach { top: calc(88px + var(--safe-t)); font-size: 13.5px; padding: 5px 10px; }
+  .coach { top: calc(88px + var(--safe-t)); font-size: 15px; padding: 5px 10px; }
   .tip-body { font-size: 15px; }
   .side { width: 76px; right: 8px; top: calc(134px + var(--safe-t)); }
   .side .fig:first-child, .planview { display: none; }
@@ -488,23 +512,41 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
   .deck { width: calc(100% - 12px); bottom: calc(6px + var(--safe-b)); padding: 8px 10px 8px; grid-template-columns: 1fr; grid-template-areas: "gauges" "mud" "console" "btns"; gap: 6px; }
   .gauges { gap: 4px 8px; grid-template-columns: repeat(4, 1fr); }
   .gauge { grid-template-columns: 1fr; }
-  .gauge span { font-size: 9px; letter-spacing: 0.1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .gauge b { font-size: 12.5px; text-align: left; }
-  .mudbtn { height: 30px; width: 40px; }
-  .console { gap: 8px; justify-content: space-between; }
+  .gauge span { font-size: 11px; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gauge b { font-size: 15px; text-align: left; }
+  .mud { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 8px; }
+  .mudhead { flex-direction: column; justify-content: center; font-size: 11px; line-height: 1.15; }
+  .mudhead b { font-size: 15px; }
+  .mudbtn { height: 44px; width: 52px; }
+  .mudrow { margin-top: 0; }
+  .console { gap: 4px; justify-content: space-between; align-items: center; }
   .console .mid .ctl-label { display: none; }
-  .lever { width: 80px; gap: 2px; }
-  .lever .ctl-label { font-size: 9.5px; letter-spacing: 0.1em; }
-  .lever-track { height: 86px; width: 50px; }
-  .lever-readout { font-size: 14px; }
+  .ctl-label .long { display: none; }
+  .ctl-label .short { display: inline; }
+  .lever { width: 70px; gap: 2px; }
+  .lever .ctl-label { font-size: 12px; letter-spacing: 0.08em; }
+  .lever-track { height: 112px; width: 56px; }
+  .lever-handle { width: 54px; height: 28px; }
+  .lever-readout { font-size: 16px; }
   .lever-mark { display: none; }
-  .dial { width: 112px; height: 112px; }
-  .btns { flex-direction: row; gap: 6px; }
-  .btns .btn { flex: 1; min-height: 38px; }
+  .tfrow { gap: 4px; }
+  .tfnudge { width: 44px; height: 60px; }
+  .dial { width: 100px; height: 100px; }
+  .tfpresets { gap: 4px; margin-top: 4px; }
+  .tfpreset { font-size: 15px; }
+  .mid .dial-hub:disabled { font-size: 20px; }
+  .btns { display: grid; grid-template-columns: 1fr 1.9fr 1fr; gap: 6px; }
+  .btns .btn { min-height: 54px; font-size: 13px; padding: 4px 6px; }
+  .slideswitch { min-width: 0; }
+  .slideswitch button { min-height: 54px; font-size: 16px; letter-spacing: 0.06em; }
   .flabel { font-size: 10px; letter-spacing: 0.12em; }
 }
 
 @media (max-width: 359px) {
+  .tfnudge { display: none; }
+  .lever { width: 62px; }
+  .tfpreset { min-width: 36px; font-size: 14px; }
+  .slideswitch button { font-size: 14px; letter-spacing: 0.04em; }
   .brand .sub { display: none; }
   .stats { gap: 6px; }
   .stat b { font-size: 13.5px; }
@@ -527,11 +569,35 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
   .actions.stack { display: grid; grid-template-columns: 1fr 1fr; }
   .actions.stack .btn { width: auto; }
   .actions.stack .btn.primary { grid-column: 1 / -1; }
-  .deck { left: auto; right: max(8px, var(--safe-r)); transform: none; bottom: calc(8px + var(--safe-b)); top: 64px; width: 330px; grid-template-columns: 1fr; grid-template-areas: "gauges" "mud" "console" "btns"; overflow-y: auto; }
-  .gauges { grid-template-columns: repeat(2, 1fr); }
-  .lever-track { height: 92px; }
-  .dial { width: 108px; height: 108px; }
-  .btns { flex-direction: row; }
+  .deck { left: auto; right: max(8px, var(--safe-r)); transform: none; bottom: calc(6px + var(--safe-b)); top: auto; width: 430px; padding: 6px 10px 8px; gap: 4px; grid-template-columns: 1fr; grid-template-areas: "gauges" "mud" "console" "btns"; overflow-y: auto; }
+  .gauges { grid-template-columns: repeat(4, 1fr); gap: 2px 8px; }
+  .gauge { grid-template-columns: 1fr; }
+  .gauge b { text-align: left; font-size: 14px; }
+  .gtrack { display: none; }
+  .mud { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 8px; }
+  .mudhead { flex-direction: column; line-height: 1.15; }
+  .mudbtn { height: 44px; width: 50px; }
+  .console { gap: 6px; justify-content: space-between; align-items: center; }
+  .console .mid .ctl-label, .lever-mark { display: none; }
+  .ctl-label .long { display: none; }
+  .ctl-label .short { display: inline; }
+  .lever { width: 66px; gap: 1px; }
+  .lever-readout { font-size: 15px; }
+  .lever-track { height: 92px; width: 54px; }
+  .lever-handle { width: 52px; height: 26px; }
+  .tfrow { gap: 4px; }
+  .tfnudge { width: 44px; height: 54px; }
+  .dial { width: 84px; height: 84px; }
+  .mid .dial-hub:disabled { font-size: 18px; }
+  .tfpresets { gap: 4px; margin-top: 4px; }
+  .tfpreset { font-size: 14px; }
+  .coach { width: calc(100% - 470px); }
+  /* Calls sit over the open section, clear of the console on the right. */
+  .drilling .toasts { top: 96px; left: max(110px, calc(var(--safe-l) + 110px)); transform: none; width: calc(100% - 470px - max(110px, calc(var(--safe-l) + 110px))); align-items: flex-start; }
+  .btns { display: grid; grid-template-columns: 1fr 1.9fr 1fr; gap: 6px; }
+  .btns .btn { min-height: 48px; font-size: 13px; padding: 4px 6px; }
+  .slideswitch { min-width: 0; }
+  .slideswitch button { min-height: 48px; font-size: 15px; }
   .side { right: auto; left: max(8px, var(--safe-l)); top: 110px; width: 90px; }
   .gamma { height: 120px; }
   .coach { width: calc(100% - 370px); left: 12px; transform: none; top: 52px; }
