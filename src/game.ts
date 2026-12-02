@@ -732,7 +732,7 @@ export class Game {
       ? `<p class="hint">No oil worth the pipe. Plugging it is the only sensible thing.</p>`
       : `<div class="decide">
           <div><b>Complete</b><span>−${moneyK(COSTS.completion)} now. About <strong>${moneyK(firstYear)}</strong> net in the first year, worth <strong>${moneyK(value)}</strong> over ten (PV10) at $${p.toFixed(2)} oil. ${payback === Infinity ? "It never pays the completion back." : `Pays the completion back in ${months(payback).replace("about ", "~")}.`}</span></div>
-          <div><b>Plug</b><span>−${moneyK(COSTS.plugAndAbandon)}, and nothing back but the logs.</span></div>
+          ${op.discovery ? "" : `<div><b>Plug</b><span>−${moneyK(COSTS.plugAndAbandon)}, and nothing back but the logs.</span></div>`}
         </div>
         ${op.discovery ? "" : `<p class="money-line">${fundsLine(this.c)}${fundable ? "" : ` <b class="neg">The bank won't fund the completion.</b>`}</p>`}`;
     const body = `
