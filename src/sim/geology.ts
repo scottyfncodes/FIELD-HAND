@@ -81,6 +81,31 @@ export const PADS: readonly PadSite[] = [
   { id: "D", label: "Pad D", x: 2100, y: 1500 },
 ];
 
+/**
+ * The discovery prospect: every company opens on the same deal, a staked line that the previous
+ * operator shot one 2D seismic line along and never drilled. Which pad and which way it runs is
+ * the seed's; the main sweet spot sits on it and the fault keeps clear of it, so the first well
+ * finds oil. Only the pads' inward-facing lines are candidates: each has a full 4,000 ft lateral.
+ */
+export interface Prospect {
+  pad: PadSite;
+  azi: number;
+}
+const PROSPECT_LINES: readonly [string, number][] = [["A", 90], ["A", 0], ["B", 90], ["B", 180], ["C", 270], ["C", 0], ["D", 270], ["D", 180]];
+/** Where the lateral of a line starts and ends (ft from the pad), matching the planned curve. */
+const PROSPECT_NEAR = 600, PROSPECT_FAR = 4600;
+
+export function prospect(seed: Seed): Prospect {
+  const [id, azi] = PROSPECT_LINES[Math.floor(rngUnit(seed, "prospect") * PROSPECT_LINES.length)]!;
+  return { pad: PADS.find((p) => p.id === id)!, azi };
+}
+
+/** A point on the prospect line, `along` ft from its pad. */
+export function prospectPoint(p: Prospect, along: number): [number, number] {
+  const a = (p.azi * Math.PI) / 180;
+  return [p.pad.x + Math.sin(a) * along, p.pad.y + Math.cos(a) * along];
+}
+
 // ── Noise (pure, keyed): smooth value noise from BLACK GOLD's counter-based rng.
 
 function lattice(seed: Seed, key: string, ix: number, iy: number): number {
@@ -118,22 +143,40 @@ export function ground(seed: Seed): Ground {
   if (hit) return hit;
   const u = (...k: (string | number)[]) => rngUnit(seed, "ground", ...k);
   const fa = u("fault-angle") * Math.PI;
+  // The main sweet spot sits on the prospect line, somewhere along its lateral; the second roams.
+  const pr = prospect(seed);
+  const [s0x, s0y] = prospectPoint(pr, 1700 + u("s0-along") * 1600);
+  const side = (u("s0-side") - 0.5) * 500, a = (pr.azi * Math.PI) / 180;
+  const fault = {
+    x: (u("fx") - 0.5) * 3000,
+    y: (u("fy") - 0.5) * 3000,
+    nx: Math.cos(fa),
+    ny: Math.sin(fa),
+    throw: 26 + u("throw") * 22,
+  };
+  // Keep the fault at least 450 ft off the prospect lateral, moving it the shorter way.
+  let lo = Infinity, hi = -Infinity;
+  for (let s = PROSPECT_NEAR; s <= PROSPECT_FAR; s += 200) {
+    const [x, y] = prospectPoint(pr, s);
+    const d = (x - fault.x) * fault.nx + (y - fault.y) * fault.ny;
+    lo = Math.min(lo, d);
+    hi = Math.max(hi, d);
+  }
+  const clear = 450;
+  if (lo < clear && hi > -clear) {
+    const shift = Math.abs(clear - lo) < Math.abs(hi + clear) ? clear - lo : -(hi + clear);
+    fault.x -= fault.nx * shift;
+    fault.y -= fault.ny * shift;
+  }
   const g: Ground = {
     seed,
     dipX: (u("dipx") - 0.5) * 0.03,
     dipY: (u("dipy") - 0.5) * 0.03,
-    fault: {
-      x: (u("fx") - 0.5) * 3000,
-      y: (u("fy") - 0.5) * 3000,
-      nx: Math.cos(fa),
-      ny: Math.sin(fa),
-      throw: 26 + u("throw") * 22,
-    },
-    sweet: [0, 1].map((i) => ({
-      x: (u("sx", i) - 0.5) * 6000,
-      y: (u("sy", i) - 0.5) * 6000,
-      r: i === 0 ? 1900 + u("sr", i) * 900 : 1100 + u("sr", i) * 600,
-    })),
+    fault,
+    sweet: [
+      { x: s0x + Math.cos(a) * side, y: s0y - Math.sin(a) * side, r: 2100 + u("sr", 0) * 800 },
+      { x: (u("sx", 1) - 0.5) * 6000, y: (u("sy", 1) - 0.5) * 6000, r: 1100 + u("sr", 1) * 600 },
+    ],
     topOffsets: FORMATIONS.map((_, i) => (i === 0 ? 0 : (u("top", i) - 0.5) * 70)),
   };
   cache.set(seed, g);
@@ -161,8 +204,11 @@ export function payTop(g: Ground, x: number, y: number): number {
   return 8240 + g.dipX * x + g.dipY * y + undulation(g.seed, x, y) + roughness(g.seed, x, y) + throwAt(g, x, y);
 }
 
+/** The bench thickens where it is richest: up to a dozen feet more in the heart of the main sweet spot. */
 export function payThickness(g: Ground, x: number, y: number): number {
-  return 38 + 11 * noise2(g.seed, "thick", x, y, 2200);
+  const s = g.sweet[0]!;
+  const core = Math.exp(-(((x - s.x) ** 2 + (y - s.y) ** 2) / (s.r * s.r)) * 1.2);
+  return 38 + 11 * noise2(g.seed, "thick", x, y, 2200) + 12 * core;
 }
 
 /** Reservoir quality, 0..1: porosity and fractures, richest in the sweet spots. */
@@ -226,11 +272,34 @@ export interface Control {
 
 export interface Knowledge {
   seismic: boolean;
-  /** Points where the company's own wellbores logged the pay. */
+  /** Points where the company's own wellbores logged the pay (and the 2D line's depth ties). */
   controls: Control[];
+  /** 2D seismic lines the company holds: [x0, y0, x1, y1]. Each shows the rock's quality along it, a few hundred feet wide. */
+  lines?: [number, number, number, number][];
 }
 
 export const emptyKnowledge = (): Knowledge => ({ seismic: false, controls: [] });
+
+/** The prospect's 2D line as a segment, pad to the far end of its lateral. */
+export function prospectSegment(seed: Seed): [number, number, number, number] {
+  const p = prospect(seed);
+  const [x1, y1] = prospectPoint(p, PROSPECT_FAR);
+  return [p.pad.x, p.pad.y, x1, y1];
+}
+
+/**
+ * The previous operator's 2D seismic line along the prospect, depth-tied to the offsets: the pay
+ * top every 400 ft along the line, good to about five feet. It comes with the lease.
+ */
+export function prospectLine(seed: Seed): Control[] {
+  const g = ground(seed), pr = prospect(seed);
+  const out: Control[] = [];
+  for (let s = 0; s <= PROSPECT_FAR; s += 400) {
+    const [x, y] = prospectPoint(pr, s);
+    out.push({ x, y, top: payTop(g, x, y) + (rngUnit(seed, "line", s) - 0.5) * 10 });
+  }
+  return out;
+}
 
 /** The regional plane fitted through the three offset wells' logged tops. */
 function offsetPlane(g: Ground): [number, number, number] {
@@ -280,18 +349,26 @@ export function prognosedThickness(g: Ground, k: Knowledge, x: number, y: number
   return k.seismic ? payThickness(g, x, y) * 0.9 + 4 : 38;
 }
 
-/** Prognosed quality: offset-well average without seismic; a fair attribute map with it. */
+/** Prognosed quality: offset-well average without seismic; a fair attribute map with it, or close to a 2D line. */
 export function prognosedQuality(g: Ground, k: Knowledge, x: number, y: number): number {
-  if (!k.seismic) {
-    let ws = 0, qs = 0;
-    for (const o of OFFSETS) {
-      const w = 1 / (1 + ((x - o.x) ** 2 + (y - o.y) ** 2) / 1.2e7);
-      ws += w;
-      qs += w * payQuality(g, o.x, o.y);
-    }
-    return 0.15 + 0.7 * (qs / ws);
+  const seen = Math.min(1, Math.max(0, payQuality(g, x, y) + 0.08 * noise2(g.seed, "seis-q", x, y, 700)));
+  if (k.seismic) return seen;
+  let ws = 0, qs = 0;
+  for (const o of OFFSETS) {
+    const w = 1 / (1 + ((x - o.x) ** 2 + (y - o.y) ** 2) / 1.2e7);
+    ws += w;
+    qs += w * payQuality(g, o.x, o.y);
   }
-  return Math.min(1, Math.max(0, payQuality(g, x, y) + 0.08 * noise2(g.seed, "seis-q", x, y, 700)));
+  const guess = 0.15 + 0.7 * (qs / ws);
+  // A 2D line sees a strip a few hundred feet either side of it, fading out.
+  let near = 0;
+  for (const [x0, y0, x1, y1] of k.lines ?? []) {
+    const dx = x1 - x0, dy = y1 - y0;
+    const t = Math.min(1, Math.max(0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)));
+    const d = Math.hypot(x - x0 - t * dx, y - y0 - t * dy);
+    near = Math.max(near, 1 - Math.min(1, Math.max(0, (d - 200) / 250)));
+  }
+  return guess + (seen - guess) * near;
 }
 
 /** True tops above the pay as the prognosis has them (the regional tops plus dip). */

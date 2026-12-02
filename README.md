@@ -4,19 +4,51 @@
 
 Cozy atmosphere. Ruthless economics.
 
-## The loop (5 to 10 minutes)
+## The loop
 
-1. **Explore** the Caprock Draw Unit, a hand-built low-poly diorama: rolling caliche country, a dry draw, mesas, mesquite, a windmill and some cattle. Four pad sites are staked.
-2. **Survey.** The survey map drapes the company's picture of the pay over the land. Without seismic it is a guess drawn between three old offset wells. Seismic ($85,000) shows the sweet spots and a fault.
-3. **Plan.** Turn a compass dial to aim the lateral. The AFE, kick-off depth and landing depth follow. Laterals stop at the Texas 330 ft lease-line setback.
-4. **Rig up.** The dozers cut a lease road, three trucks bring the rig and the mast goes up.
-5. **Drill.** The diorama is sliced along the well's azimuth, and the cut face is the section:
-   - **Make hole.** Weight on bit and rotary speed each have a founder point per rock. Past it, the rate of penetration stops paying and vibration chews the bit.
-   - **Mind the mud.** Each formation has a pore-to-fracture window. Light mud kicks (or washes out the salt); heavy mud is lost. Mud weight changes take time, so set it ahead.
-   - **Steer.** The bent motor builds, drops or turns only while *sliding*, toward the toolface; rotating holds the angle and cleans the hole. Land the curve in the Wolfcamp A, then geosteer on the gamma ray (cool in the pay, hot in shale). The prognosis ahead is drawn dashed. What the wellbore has logged is drawn solid, and a fault can move the bed.
-   - Bit wear, cuttings beds, kicks, washouts, stuck pipe and the rig's spread rate all cost real money.
-6. **Decide.** At TD you see the initial rate, the costs and the economics, then choose: complete ($320,000) or plug ($45,000).
-7. **Produce.** A pumpjack, flowline and tank battery appear on the lease. Tankers start calling, the clock runs and the oil money comes in. Then drill the next well, while the money lasts.
+1. **The discovery well.** Every company opens on the same deal. The lease came with a prospect: one
+   staked line that the last operator shot a 2D seismic line along and never drilled. Its pad and
+   direction are the seed's. Ector Drilling Co. drills it day work, *not to exceed* $1.15M. The
+   acid job guarantees a commercial test, and eight short field notes teach the console as each
+   moment comes up. Skip them if you know the work. It is a real well: skill still decides how
+   good it is.
+2. **Explore** the Caprock Draw Unit, a hand-built low-poly diorama: rolling caliche country, a dry
+   draw, mesas, mesquite, a windmill and some cattle.
+3. **Survey.** The survey map drapes the company's picture of the pay over the land. Away from the 2D
+   line, it is a guess drawn between three old offset wells. Seismic ($85,000) shows the sweet spots
+   and a fault.
+4. **Plan.** Turn a compass dial to aim the lateral. The kick-off and landing follow. The AFE is
+   estimated at *your* crew's pace, against your cash and credit. Laterals stop at the Texas 330 ft
+   lease-line setback.
+5. **Rig up.** The dozers cut a lease road, three trucks bring the rig and the mast goes up.
+6. **Drill.** The diorama is sliced along the well's azimuth, and the cut face is the section.
+   - **Make hole.** Weight on bit and rotary speed each have a founder point per rock. Past it, the
+     rate of penetration stops paying and vibration chews the bit.
+   - **Mind the mud.** Each formation has a pore-to-fracture window. Light mud kicks (or washes out
+     the salt); heavy mud is lost. Mud weight changes take time, so set it ahead.
+   - **Steer.** The bent motor builds, drops or turns only while *sliding*, toward the toolface;
+     rotating holds the angle and cleans the hole.
+     - You can see it on the BHA: rotating, the bend sweeps round; sliding, the scribe line holds
+       the toolface.
+     - Land the curve in the Wolfcamp A, then geosteer on the gamma ray (cool in the pay, hot in
+       shale).
+   - **The string.** Drill pipe runs from the rig floor to the BHA: bit, bent-housing motor, MWD
+     collar, non-magnetic collars, heavyweight pipe. Its tool joints march down as the bit makes
+     hole, and it comes out of the hole on a trip.
+   - Bit wear, cuttings beds, kicks, washouts, stuck pipe and the rig's spread rate all cost real
+     money.
+7. **Decide.** At TD you see the initial rate, the costs and what completing would pay back. Then
+   you choose: complete ($320,000) or plug ($45,000).
+8. **Produce.** A pumpjack, flowline and tank battery appear on the lease. Tankers start calling, the
+   clock runs and the oil money comes in.
+9. **The bank.** It lends against oil already flowing: a borrowing base of half the producing wells'
+   PV10, at 11.5%. It funds a well only when cash and credit cover the dry hole, and calls the note
+   mid-well if the money runs past the line. Past the line, the company has 90 days to cure, and
+   then the bank forecloses. A company that can never pay for another well is out of the business.
+   Every ending has a full summary and a way to start again.
+
+The numbers behind the balance, and the playtest that led to it, are in
+[docs/ECONOMY.md](docs/ECONOMY.md). What comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Isolation from BLACK GOLD
 
@@ -37,15 +69,16 @@ npm install
 npm run dev        # local dev server
 npm run ci         # typecheck, unit tests, build
 npm run test:e2e   # Playwright: the whole loop on iPhone 13 and desktop, against the production build
+npm run audit      # whole campaigns for five player profiles, well by well, into campaign-audit.txt
 ```
 
 `?seed=<16 hex digits>` replays a particular lease.
 
 | Path | What lives there |
 |---|---|
-| `src/sim/` | Geology, drilling physics, economics and the autodriller. Pure, with no DOM or three.js. |
-| `src/world/` | three.js: terrain, scenery, machines, roads and traffic, and the cutaway. |
-| `src/ui/`, `src/game.ts` | The HUD, the drilling console and the game's state machine. |
+| `src/sim/` | Geology, drilling physics, economics, the company and its bank, and the autodriller. Pure, with no DOM or three.js. |
+| `src/world/` | three.js: terrain, scenery, machines, roads and traffic, the cutaway and the drill string. |
+| `src/ui/`, `src/game.ts` | The HUD, the drilling console, the field notes and the game's state machine. |
 | `src/audio/` | Synthesised sound: the rig's drone follows the levers. |
 
 ### Rendering and performance

@@ -86,6 +86,8 @@ export interface Drill {
   costs: Record<CostKey, number>;
   status: Status;
   busyLeft: number;
+  /** How long the current trip or incident takes in all (hours), for showing its progress. */
+  busyTotal: number;
   busyLabel: string;
   bits: number;
   // Lateral accounting.
@@ -117,7 +119,7 @@ export function startDrill(seed: string, plan: Plan): Drill {
     plan, wob: 0.35, rpm: 0.5, slide: false, toolface: 0, mwTarget: 9.0,
     md: 0, tvd: 0, h: 0, off: 0, inc: 0, azi: 0, formation: 0,
     mw: 9.0, wear: 0, cuttings: 0, kick: 0, stress: 0, rop: 0, losses: false, gamma: FORMATIONS[0]!.gamma,
-    hours: 0, costs: { spread: 0, bits: COSTS.bit, mud: 0, trouble: 0 }, status: "drilling", busyLeft: 0, busyLabel: "", bits: 1,
+    hours: 0, costs: { spread: 0, bits: COSTS.bit, mud: 0, trouble: 0 }, status: "drilling", busyLeft: 0, busyTotal: 0, busyLabel: "", bits: 1,
     landed: false, inPay: false, payFt: 0, effFt: 0, lateralFt: 0,
     path: [{ md: 0, h: 0, tvd: 0, off: 0, top, base: top + payThickness(g, plan.pad.x, plan.pad.y) }],
     log: [], events: [], logged: [], tdReason: "", seed,
@@ -180,6 +182,7 @@ export const totalCost = (d: Drill) => d.costs.spread + d.costs.bits + d.costs.m
 function busy(d: Drill, status: Status, hours: number, label: string): void {
   d.status = status;
   d.busyLeft = hours;
+  d.busyTotal = hours;
   d.busyLabel = label;
   d.slide = false;
 }

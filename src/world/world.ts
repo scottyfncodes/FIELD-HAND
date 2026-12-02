@@ -684,7 +684,9 @@ export class World {
     const viewH = want / open;
     const shiftY = (viewH * (this.insets.bottom - this.insets.top)) / 2 / H;
     const aspect = this.camera.aspect;
-    const lead = phase === "vertical" ? new THREE.Vector2(0, -viewH * 0.18) : phase === "curve" ? new THREE.Vector2(viewH * aspect * 0.12, -viewH * 0.1) : new THREE.Vector2(viewH * aspect * 0.22, 0);
+    // Lead the bit into the open part of the screen: rock ahead of it, and the string behind it in view.
+    const openH = viewH * open;
+    const lead = phase === "vertical" ? new THREE.Vector2(0, -openH * 0.22) : phase === "curve" ? new THREE.Vector2(viewH * aspect * 0.1, -openH * 0.12) : new THREE.Vector2(viewH * aspect * 0.13, 0);
     const local = surface ? new THREE.Vector3(4, 3, 0) : new THREE.Vector3(d.h / FT + lead.x, -d.tvd / FT + lead.y - shiftY, 0);
     // Never look past the ends of the block.
     const [h0, h1] = cut.extent;
