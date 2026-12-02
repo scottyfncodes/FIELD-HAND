@@ -171,6 +171,8 @@ button { font: inherit; color: inherit; }
   visibility: hidden;
   transition: opacity 0.35s, transform 0.35s, visibility 0s 0.35s;
 }
+/* While drilling the top bar is away: the sheet may use the height it left. */
+.drilling .sheet { --top: var(--safe-t); }
 .scrim { position: absolute; inset: 0; background: rgba(14, 9, 6, 0.6); opacity: 0; transition: opacity 0.25s; }
 .overlaid .scrim { opacity: 1; pointer-events: auto; }
 .sheet.show { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition: opacity 0.35s, transform 0.35s; }
@@ -510,6 +512,11 @@ table.costs tr.total td { border-top: 1px solid var(--rule); border-bottom: 0; f
 @media (max-height: 520px) and (orientation: landscape) {
   .topbar { padding-top: 6px; padding-bottom: 6px; }
   .sheet, .sheet.tall { max-height: var(--sheet-room); }
+  .sheet .scroll { padding: 14px 18px 10px; }
+  .actions { padding: 8px 18px 10px; gap: 8px; }
+  .actions.stack { display: grid; grid-template-columns: 1fr 1fr; }
+  .actions.stack .btn { width: auto; }
+  .actions.stack .btn.primary { grid-column: 1 / -1; }
   .deck { left: auto; right: max(8px, var(--safe-r)); transform: none; bottom: calc(8px + var(--safe-b)); top: 64px; width: 330px; grid-template-columns: 1fr; grid-template-areas: "gauges" "mud" "console" "btns"; overflow-y: auto; }
   .gauges { grid-template-columns: repeat(2, 1fr); }
   .lever-track { height: 92px; }
