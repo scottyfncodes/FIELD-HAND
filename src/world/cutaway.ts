@@ -15,84 +15,51 @@ import { planXY, PLAN_RADIUS, type Drill, type Plan } from "../sim/drill";
 import { BLOCK, FT, toWorldX, toWorldZ } from "./coords";
 import type { Terrain } from "./terrain";
 import { DrillString } from "./bha";
+import { ROCK, fossilTexture, rockMaterial } from "./rock";
 
-const PATTERN_ID: Record<string, number> = { blank: 0, dots: 1, dash: 2, brick: 3, cross: 4, chert: 5 };
-export const SECTION_BOTTOM = -92;
+export const SECTION_BOTTOM = -130;
 
-const vert = /* glsl */ `
-varying vec2 vP;
-void main() {
-  vP = position.xy;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}`;
-const frag = /* glsl */ `
-uniform vec3 uColor;
-uniform vec3 uInk;
-uniform int uPattern;
-uniform float uScale;
-uniform float uOpacity;
-uniform float uInk_k;
-varying vec2 vP;
-float aa(float d, float w) { return 1.0 - smoothstep(-w, w, d); }
-void main() {
-  vec2 p = vP / uScale;
-  vec2 fw = fwidth(p);
-  float w = max(fw.x, fw.y);
-  float ink = 0.0;
-  float row = floor(p.y);
-  if (uPattern == 1) {
-    vec2 g = fract(p + vec2(0.5 * mod(row, 2.0), 0.0)) - 0.5;
-    ink = aa(length(g) - 0.09, w);
-  } else if (uPattern == 2) {
-    vec2 g = fract(p + vec2(0.5 * mod(row, 2.0), 0.0));
-    ink = aa(abs(g.y - 0.5) - 0.045, w) * aa(abs(g.x - 0.5) - 0.24, w);
-  } else if (uPattern == 3) {
-    vec2 g = fract(vec2(p.x * 0.5 + 0.5 * mod(row, 2.0), p.y));
-    ink = max(aa(abs(g.y) - 0.04, w), aa(abs(g.x) - 0.02, w));
-  } else if (uPattern == 4) {
-    vec2 g = fract(p + vec2(0.5 * mod(row, 2.0), 0.0)) - 0.5;
-    ink = max(aa(abs(g.x) - 0.035, w) * aa(abs(g.y) - 0.18, w), aa(abs(g.y) - 0.035, w) * aa(abs(g.x) - 0.18, w));
-  } else if (uPattern == 5) {
-    vec2 g = fract(p * 1.3 + vec2(0.5 * mod(floor(p.y * 1.3), 2.0), 0.0)) - 0.5;
-    ink = aa(length(g) - 0.07, w);
-  }
-  float fade = 1.0 - smoothstep(0.12, 0.3, w);
-  vec3 c = mix(uColor, uInk, ink * uInk_k * fade);
-  gl_FragColor = vec4(c, uOpacity);
-  #include <colorspace_fragment>
-}`;
-
-function patternMaterial(color: string, pattern: string, opacity = 1, inkK = 0.38): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    vertexShader: vert,
-    fragmentShader: frag,
-    transparent: opacity < 1,
-    depthWrite: opacity >= 1,
-    uniforms: {
-      uColor: { value: new THREE.Color(color) },
-      uInk: { value: new THREE.Color(0x1b1410) },
-      uPattern: { value: PATTERN_ID[pattern] ?? 0 },
-      uScale: { value: 0.5 },
-      uOpacity: { value: opacity },
-      uInk_k: { value: inkK },
-    },
-  });
-}
-
+/** A bed between two profiles. Each vertex knows how far it lies below the bed's top and above its base. */
 function band(xs: number[], top: number[], bot: number[], z: number, mat: THREE.Material): THREE.Mesh {
-  const pos: number[] = [];
+  const pos: number[] = [], bed: number[] = [];
   for (let i = 0; i < xs.length - 1; i++) {
     const x0 = xs[i]!, x1 = xs[i + 1]!;
     const a = top[i]!, b = top[i + 1]!, c = bot[i]!, d = bot[i + 1]!;
     if (a <= c && b <= d) continue;
     pos.push(x0, a, z, x0, c, z, x1, b, z, x1, b, z, x0, c, z, x1, d, z);
+    bed.push(0, a - c, a - c, 0, 0, b - d, 0, b - d, a - c, 0, b - d, 0);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("aBed", new THREE.Float32BufferAttribute(bed, 2));
   const m = new THREE.Mesh(g, mat);
   m.frustumCulled = false;
   return m;
 }
+
+/** A round, soft-edged dot for the points in the mud and the lamp at the bit. */
+function softDot(core: number): THREE.CanvasTexture {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 64;
+  const x = cv.getContext("2d")!;
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(core, "rgba(255,255,255,0.9)");
+  g.addColorStop(core + (1 - core) * 0.35, "rgba(255,255,255,0.28)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  x.fillStyle = g;
+  x.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(cv);
+}
+
+const FOSSILS: { x: number; y: number; size: number; kind: number; turn: number }[] = [
+  { x: 2.6, y: -5.4, size: 1.5, kind: 1, turn: 0.2 }, { x: -3.4, y: -8.6, size: 0.9, kind: 2, turn: -0.5 },
+  { x: 3.2, y: -30.5, size: 1.1, kind: 0, turn: 0.6 }, { x: -2.4, y: -36.2, size: 0.8, kind: 0, turn: 2.1 }, { x: 4.4, y: -39.8, size: 1.3, kind: 0, turn: 4 },
+  { x: -3.1, y: -49, size: 0.9, kind: 2, turn: 0.4 }, { x: 2.8, y: -64, size: 1.0, kind: 1, turn: -0.3 }, { x: 1.7, y: -78.6, size: 0.55, kind: 0, turn: 1 },
+];
+
+const CHIPS = 70;
+const WHITE = new THREE.Color(0xfff2dc), LAMP = new THREE.Color(0xffdcb0), LAMP_PAY = new THREE.Color(0xffb846);
 
 function line(color: number, width: number, dashed = false, opacity = 1): Line2 {
   const mat = new LineMaterial({ color, linewidth: width, dashed, dashSize: 0.3, gapSize: 0.2, transparent: opacity < 1, opacity, worldUnits: false });
@@ -123,17 +90,28 @@ export class Cutaway {
   private plan: Plan;
   private hMin: number;
   private hMax: number;
-  private patternMats: THREE.ShaderMaterial[] = [];
   private lines: LineMaterial[] = [];
   private payTruth: THREE.Mesh | null = null;
   private payTruthTop = line(0xe2b04a, 2.5);
   private payTruthBase = line(0xe2b04a, 2.5);
   /** The hole (dark wall) and, inside it, the log trace: gold where it logged the pay. */
-  private bore = line(0x17110d, 10);
+  private boreShade = line(0x050302, 26, false, 0.32);
+  private boreLip = line(0x050302, 15, false, 0.5);
+  private bore = line(0x0c0806, 10);
   private boreInner = line(0xffffff, 6.5);
   private string = new DrillString();
   private bitPos = new THREE.Vector3();
   private halo: THREE.Mesh;
+  private beacon: THREE.Mesh;
+  /** Chips thrown off the bottom of the hole: position is a point's, velocity and life are ours. */
+  private chips: THREE.Points;
+  private chipV = new Float32Array(CHIPS * 3);
+  private chipNext = 0;
+  private chipDue = 0;
+  private payGlow = 0;
+  private flare = 0;
+  private wasInPay = false;
+  private viewH = 20;
   private cuttings: THREE.Points;
   private tops: Line2[] = [];
   private loggedTicks = new LineSegments2(new LineSegmentsGeometry(), new LineMaterial({ color: 0xf4ead6, linewidth: 2.2, worldUnits: false }));
@@ -179,11 +157,9 @@ export class Cutaway {
     for (let i = 0; i <= ABOVE_PAY; i++) {
       const f = FORMATIONS[i]!;
       const bot = i === ABOVE_PAY ? xs.map(() => SECTION_BOTTOM) : topsY[i + 1]!;
-      const mat = patternMaterial(f.color, f.pattern);
-      this.patternMats.push(mat);
-      this.group.add(band(xs, topsY[i]!, bot, -0.06, mat));
+      this.group.add(band(xs, topsY[i]!, bot, -0.06, rockMaterial(f.id)));
       if (i > 0) {
-        const tl = line(0x1b1410, 1.2, true, 0.55);
+        const tl = line(0x120c09, 1.2, true, 0.6);
         setLine(tl, xs.flatMap((h, j) => [h, topsY[i]![j]!, -0.04]));
         this.tops.push(tl);
         this.lines.push(tl.material);
@@ -193,12 +169,8 @@ export class Cutaway {
     }
     // Wolfcamp B under the pay (prognosed), and the prognosed pay band with dashed limits.
     const pTop = topsY[PAY]!, pBase = topsY[PAY + 1]!;
-    const bMat = patternMaterial(FORMATIONS[PAY + 1]!.color, "dash");
-    this.patternMats.push(bMat);
-    this.group.add(band(xs, pBase, xs.map(() => SECTION_BOTTOM), -0.055, bMat));
-    const progMat = patternMaterial("#c9a35e", "chert", 0.32, 0.25);
-    this.patternMats.push(progMat);
-    this.group.add(band(xs, pTop, pBase, -0.05, progMat));
+    this.group.add(band(xs, pBase, xs.map(() => SECTION_BOTTOM), -0.055, rockMaterial(FORMATIONS[PAY + 1]!.id)));
+    this.group.add(band(xs, pTop, pBase, -0.05, rockMaterial("pay", 0.34)));
     for (const arr of [pTop, pBase]) {
       const l = line(0xe2b04a, 1.8, true, 0.95);
       setLine(l, xs.flatMap((h, j) => [h, arr[j]!, -0.035]));
@@ -229,7 +201,7 @@ export class Cutaway {
     this.lines.push(planLine.material);
     this.group.add(planLine);
 
-    for (const l of [this.payTruthTop, this.payTruthBase, this.bore, this.boreInner]) {
+    for (const l of [this.payTruthTop, this.payTruthBase, this.boreShade, this.boreLip, this.bore, this.boreInner]) {
       this.lines.push(l.material);
       this.group.add(l);
     }
@@ -241,18 +213,59 @@ export class Cutaway {
 
     // The drill string and its bottom-hole assembly, with a soft lamp at the bit so it can be found at a glance.
     this.string.group.position.z = 0;
-    this.halo = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.25, 40), new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.55, depthWrite: false }));
-    this.halo.position.z = -0.01;
-    this.group.add(this.string.group, this.halo);
+    this.halo = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: softDot(0.02), color: 0xffd9a0, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.beacon = new THREE.Mesh(new THREE.RingGeometry(0.975, 1, 64), new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.4, depthWrite: false }));
+    this.group.add(this.string.group, this.halo, this.beacon);
 
     // Cuttings riding the mud up the annulus.
     const N = 90;
     const cg = new THREE.BufferGeometry();
     cg.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(N * 3), 3));
-    this.cuttings = new THREE.Points(cg, new THREE.PointsMaterial({ color: 0xf0dcb0, size: 3.2, sizeAttenuation: false, transparent: true, opacity: 0.9, depthWrite: false }));
+    const dot = softDot(0.45);
+    this.cuttings = new THREE.Points(cg, new THREE.PointsMaterial({ map: dot, color: 0xffe9c0, size: 4.2, sizeAttenuation: false, transparent: true, opacity: 0.95, depthWrite: false }));
     this.cuttings.frustumCulled = false;
     this.group.add(this.cuttings);
+    const hg = new THREE.BufferGeometry();
+    hg.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(CHIPS * 3).fill(1e4), 3));
+    hg.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(CHIPS * 3), 3));
+    this.chips = new THREE.Points(hg, new THREE.PointsMaterial({ map: dot, size: 5, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false }));
+    this.chips.frustumCulled = false;
+    this.group.add(this.chips);
+
+    for (const f of FOSSILS) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(f.size, f.size), new THREE.MeshBasicMaterial({ map: fossilTexture(f.kind), transparent: true, opacity: 0.6, depthWrite: false }));
+      m.position.set(f.x, f.y, -0.045);
+      m.rotation.z = f.turn;
+      this.group.add(m);
+    }
   }
+
+  /** Throw rock off the bit: more the faster it drills, and sparks when it is being beaten. */
+  private throwChips(d: Drill, dt: number, bx: number, by: number): void {
+    const p = this.chips.geometry.getAttribute("position") as THREE.BufferAttribute, c = this.chips.geometry.getAttribute("color") as THREE.BufferAttribute;
+    const u = this.viewH, v = this.chipV, col = this.tint;
+    if (d.status === "drilling" && d.wob >= 0.03 && d.wear < 1) this.chipDue += dt * (6 + d.rop * 0.22 + d.stress * 26);
+    const inc = (d.inc * Math.PI) / 180, dx = Math.sin(inc), dy = -Math.cos(inc);
+    for (; this.chipDue >= 1; this.chipDue--) {
+      const i = this.chipNext;
+      this.chipNext = (i + 1) % CHIPS;
+      const side = (Math.random() - 0.5) * 2, back = 0.25 + Math.random() * 0.75, fast = (0.05 + Math.random() * 0.08) * u;
+      p.setXYZ(i, bx + dx * u * 0.004, by + dy * u * 0.004, 0.05);
+      v.set([(-dy * side * 0.8 - dx * back) * fast, (dx * side * 0.8 - dy * back) * fast, 1], i * 3);
+      if (Math.random() < d.stress * 0.55) col.setRGB(1, 0.72, 0.25);
+      else col.set(d.inPay ? "#f0b64c" : FORMATIONS[d.formation]!.color).lerp(WHITE, 0.35);
+      c.setXYZ(i, col.r, col.g, col.b);
+    }
+    for (let i = 0; i < CHIPS; i++) {
+      if (v[i * 3 + 2]! <= 0) continue;
+      v[i * 3 + 2]! -= dt * 1.7;
+      if (v[i * 3 + 2]! <= 0) { p.setXYZ(i, 1e4, 1e4, 0); continue; }
+      v[i * 3 + 1]! -= u * 0.11 * dt;
+      p.setXYZ(i, p.getX(i) + v[i * 3]! * dt, p.getY(i) + v[i * 3 + 1]! * dt, 0.05);
+    }
+    p.needsUpdate = c.needsUpdate = true;
+  }
+  private tint = new THREE.Color();
 
   /** The plane that clips the world: keeps local z < 0, i.e. the far half of the diorama. */
   updatePlane(offset: number): void {
@@ -262,8 +275,9 @@ export class Cutaway {
 
   /** Refit pattern and dash scales to the zoom so the section reads the same at any depth. */
   setZoom(viewHeight: number, width: number, height: number): void {
-    const s = viewHeight / 42;
-    for (const m of this.patternMats) m.uniforms.uScale!.value = s;
+    this.viewH = viewHeight;
+    ROCK.uCell.value = viewHeight / 42;
+    ROCK.uLampR.value = Math.min(viewHeight, (viewHeight * width) / height) * 0.42;
     for (const l of this.lines) {
       l.resolution.set(width, height);
       if (l.dashed) {
@@ -272,15 +286,28 @@ export class Cutaway {
       }
     }
     this.string.setZoom(viewHeight, width, height);
-    this.halo.scale.setScalar(viewHeight * 0.028 * 1.4);
   }
 
   /** Redraw what the wellbore has logged and move the bit. */
   update(d: Drill, dt: number): void {
     const bx = d.h / FT, by = -d.tvd / FT;
-    this.halo.position.set(bx, by, -0.008);
-    const hm = this.halo.material as THREE.MeshBasicMaterial;
-    hm.opacity = 0.18 + 0.18 * Math.sin(performance.now() * 0.004);
+    // The lamp: steady on bottom, richer in the pay, and a flash the moment the bit finds it.
+    if (d.inPay && !this.wasInPay) this.flare = 1;
+    this.wasInPay = d.inPay;
+    this.flare = Math.max(0, this.flare - dt * 0.55);
+    this.payGlow += ((d.inPay ? 1 : 0) - this.payGlow) * Math.min(1, dt * 2);
+    const now = performance.now() * 0.001, cutting = d.status === "drilling" && d.wob >= 0.03 ? 1 : 0;
+    ROCK.uLamp.value.set(bx, by);
+    ROCK.uLampC.value.copy(LAMP).lerp(LAMP_PAY, this.payGlow * 0.5).multiplyScalar(1 + this.flare * 1.4 + cutting * 0.06 * Math.sin(now * 23) * Math.sin(now * 7.1));
+    const ref = ROCK.uLampR.value;
+    this.halo.position.set(bx, by, 0.045);
+    this.halo.scale.setScalar(ref * (0.20 + this.flare * 0.5));
+    (this.halo.material as THREE.MeshBasicMaterial).opacity = 0.34 + this.flare * 0.5;
+    const pulse = this.flare > 0 ? 1 - this.flare : (now * 0.45) % 1;
+    this.beacon.position.set(bx, by, 0.03);
+    this.beacon.scale.setScalar(ref * (this.flare > 0 ? 0.1 + pulse * 1.5 : 0.09 + pulse * 0.16));
+    (this.beacon.material as THREE.MeshBasicMaterial).opacity = (1 - pulse) * (this.flare > 0 ? 0.9 : 0.42);
+    this.throwChips(d, dt, bx, by);
 
     this.sinceBuild += dt;
     if (d.path.length !== this.lastBuild && (this.sinceBuild > 0.12 || d.status !== "drilling")) {
@@ -320,11 +347,13 @@ export class Cutaway {
     for (const p of pts) {
       pos.push(p.h / FT, -p.tvd / FT, 0.0);
       const inPay = p.tvd >= p.top && p.tvd <= p.base;
-      c.setHex(inPay ? 0xffc65a : 0xd9d2c4);
+      c.setHex(inPay ? 0xe59a2a : 0x6e5f50);
       col.push(c.r, c.g, c.b);
     }
     pos.push(d.h / FT, -d.tvd / FT, 0);
     col.push(c.r, c.g, c.b);
+    setLine(this.boreShade, pos.map((v, i) => (i % 3 === 2 ? -0.006 : v)));
+    setLine(this.boreLip, pos.map((v, i) => (i % 3 === 2 ? -0.003 : v)));
     setLine(this.bore, pos);
     setLine(this.boreInner, pos.map((v, i) => (i % 3 === 2 ? 0.01 : v)), col);
     this.string.setPath(pos);
@@ -338,8 +367,7 @@ export class Cutaway {
     if (seen.length > 1) {
       const xs = seen.map((p) => p.h / FT), top = seen.map((p) => -p.top / FT), base = seen.map((p) => -p.base / FT);
       // Widen the logged strip a little behind and ahead of the samples so it reads as a band.
-      const mat = (this.payTruth?.material as THREE.ShaderMaterial | undefined) ?? patternMaterial("#a97a34", "chert", 1, 0.5);
-      if (!this.patternMats.includes(mat)) this.patternMats.push(mat);
+      const mat = (this.payTruth?.material as THREE.ShaderMaterial | undefined) ?? rockMaterial("pay", 1, 0.5);
       this.payTruth = band(xs, top, base, -0.03, mat);
       this.group.add(this.payTruth);
       setLine(this.payTruthTop, seen.flatMap((p) => [p.h / FT, -p.top / FT, -0.015]));
@@ -377,6 +405,7 @@ export class Cutaway {
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
       const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      (mat as THREE.MeshBasicMaterial | undefined)?.map?.dispose();
       if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
       else mat?.dispose();
     });

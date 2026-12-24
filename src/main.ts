@@ -36,6 +36,7 @@ function boot(): void {
   function frame(now: number): void {
     if (!running) return;
     const dt = Math.min(clock.maxDt, (now - last) / 1000);
+    world.pace(now - last);
     last = now;
     game.update(dt);
     requestAnimationFrame(frame);
