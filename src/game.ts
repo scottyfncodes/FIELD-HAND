@@ -99,6 +99,8 @@ export class Game {
   private frameT = 1;
   private topBottom = 0;
   private topVar = -1;
+  /** Where the open sheet is, for the labels to keep clear of. */
+  private sheetBox: DOMRect | null = null;
   private labelPos = new THREE.Vector3();
   /** The card the menu or the books were opened over, to put back when they close. */
   private underlay: (() => void) | null = null;
@@ -261,6 +263,7 @@ export class Game {
     scroll.addEventListener("scroll", more, { passive: true });
     requestAnimationFrame(more);
     scroll.scrollTop = 0;
+    this.measureChrome();
   }
 
   /** Show a card and remember how to show it again (for the menu and the books to return to). */
@@ -291,13 +294,17 @@ export class Game {
     this.saveOff = sv.kind === "newer";
     this.titleEl = el("div", "title", `
       <div class="title-inner">
-        <div class="kicker">Caprock Draw Unit · Ector County, Texas · 1988</div>
-        <h1><span>BLACK GOLD</span></h1>
-        <div class="subtitle">Field Hand</div>
-        <p>Six hundred and forty acres of caliche and mesquite, and a mile and a half of rock between you and the Wolfcamp. Oil is at sixteen dollars. The bank is nervous.</p>
-        <div class="title-actions"></div>
-        <div class="fine">Drag to turn the lease, pinch or scroll to zoom.</div>
+        <div class="title-head">
+          <div class="kicker">Ector County, Texas · 1988</div>
+          <h1><span>BLACK</span> <span>GOLD</span></h1>
+          <div class="subtitle">Field Hand</div>
+        </div>
+        <div class="title-foot">
+          <p>Oil is at sixteen dollars. The bank is nervous.</p>
+          <div class="title-actions"></div>
+        </div>
       </div>`);
+    this.world.showTitle();
     this.ui.appendChild(this.titleEl);
     this.titleChoices();
   }
@@ -353,13 +360,20 @@ export class Game {
     }
   }
 
-  private leaveTitle(instant: boolean): void {
+  /** Cut from the title to the lease: dark for a beat, then up on the diorama. */
+  private strikeTitle(instant = false): void {
     this.ui.classList.remove("titling");
-    if (this.titleEl) {
-      this.titleEl.classList.add("out");
-      const t = this.titleEl;
-      setTimeout(() => t.remove(), instant ? 0 : 700);
-    }
+    this.world.hideTitle();
+    if (!this.titleEl) return;
+    this.titleEl.remove();
+    if (instant) return;
+    const curtain = el("div", "curtain");
+    curtain.onanimationend = () => curtain.remove();
+    this.ui.prepend(curtain);
+  }
+
+  private leaveTitle(instant: boolean): void {
+    this.strikeTitle(instant);
     this.enterExplore(true);
   }
 
@@ -417,10 +431,7 @@ export class Game {
     for (const w of this.c.wells) this.world.restorePad(w.pad, w.status === "plugged" ? "plugged" : "producing");
     const p = data.phase;
     if (p.at === "rigup" || p.at === "drill" || p.at === "result") this.world.restorePad(p.op.plan.pad, "rig");
-    this.ui.classList.remove("titling");
-    this.titleEl.classList.add("out");
-    const t = this.titleEl;
-    setTimeout(() => t.remove(), 700);
+    this.strikeTitle();
     this.refreshStats();
     const focusPad = (id: string) => {
       const pv = this.world.pads.get(id)!;
@@ -462,6 +473,7 @@ export class Game {
 
   private enterExplore(first = false): void {
     this.mode = "explore";
+    this.world.setMood("afternoon");
     this.after = null;
     this.afterHours = 0;
     this.world.showPlan(null);
@@ -906,6 +918,8 @@ export class Game {
     const firstYear = barrelsBetween(ip, 0, 8760) * netback(p);
     const value = pv10(ip, p);
     const dry = ip < 25;
+    this.world.setMood("dawn", 0.5);
+    if (!dry) this.world.flareTest(d.plan.pad.id, Math.min(1, 0.5 + ip / 600));
     const verdict = op.discovery ? "A discovery" : dry ? "A dry hole" : ip < 120 ? "A marginal well" : ip < 300 ? "A good well" : "A gusher, by Wolfcamp standards";
     const rows: [string, number, string?][] = [
       ["Move-in, road and pad", COSTS.moveIn],
@@ -965,6 +979,8 @@ export class Game {
     this.refreshStats();
     this.hideCard();
     this.persist();
+    this.world.flareTest(d.plan.pad.id, 0);
+    this.world.setMood("afternoon", 5);
     this.world.finishWell(d.plan.pad.id, producing, () => {
       if (!producing) {
         this.screen(() => this.card("Plugged", `${w.name} is cemented and capped. ${money(w.cost)} spent. What it logged stays with the company: the next prognosis near ${d.plan.pad.label} is better for it.`, [
@@ -1273,28 +1289,13 @@ export class Game {
       this.lastCounty = now;
       this.world.countyTraffic();
     }
-    if (this.mode === "title") {
-      const c = this.world.controls;
-      c.autoRotate = true;
-      c.autoRotateSpeed = 0.35;
-    } else this.world.controls.autoRotate = false;
     this.menuBtn.disabled = this.mode === "rigup" || !!this.ffwd;
     // The chrome's edges are measured a few times a second (enough to follow the sheet's 0.35 s
     // slide), not every frame: each read after a DOM write forces a layout.
     this.frameT += dt;
     if (this.frameT > 0.2) {
       this.frameT = 0;
-      const sheetOn = this.sheet.classList.contains("show");
-      this.topBottom = this.top.getBoundingClientRect().bottom;
-      const tb = Math.round(this.topBottom);
-      if (tb !== this.topVar && this.mode !== "title" && this.mode !== "drill") {
-        this.topVar = tb;
-        this.ui.style.setProperty("--top", `${tb}px`);
-      }
-      this.world.frame = {
-        top: this.mode === "title" ? 0 : this.topBottom,
-        bottom: sheetOn ? Math.max(0, innerHeight - this.sheet.getBoundingClientRect().top) * (innerWidth < 700 ? 1 : 0) : 0,
-      };
+      this.measureChrome();
     }
     this.world.update(dt, { rotary, ...(block !== undefined ? { block } : {}), shake, ...(padId ? { padId } : {}) });
     this.saveT += dt;
@@ -1310,6 +1311,23 @@ export class Game {
     this.placeLabels();
   }
 
+  /** Where the top bar and the sheet are, for the camera and the labels to keep clear of. */
+  private measureChrome(): void {
+    const sheetOn = this.sheet.classList.contains("show");
+    this.topBottom = this.top.getBoundingClientRect().bottom;
+    const tb = Math.round(this.topBottom);
+    if (tb !== this.topVar && this.mode !== "title" && this.mode !== "drill") {
+      this.topVar = tb;
+      this.ui.style.setProperty("--top", `${tb}px`);
+    }
+    this.sheetBox = sheetOn ? this.sheet.getBoundingClientRect() : null;
+    this.world.frame = {
+      top: this.mode === "title" ? 0 : this.topBottom,
+      bottom: this.sheetBox ? Math.max(0, innerHeight - this.sheetBox.top) * (innerWidth < 700 ? 1 : 0) : 0,
+      left: this.sheetBox && innerWidth >= 700 ? this.sheetBox.right : 0,
+    };
+  }
+
   private placeLabels(): void {
     const show = this.mode === "explore" || this.mode === "plan" || this.mode === "production" || this.mode === "over";
     const disc = onDiscovery(this.c);
@@ -1317,12 +1335,14 @@ export class Game {
       const p = this.world.pads.get(id)!;
       const s = show ? this.world.project(this.labelPos.set(p.x, p.y + 3.2, p.z)) : null;
       const topLimit = this.topBottom + 40;
-      if (!s || s.y < topLimit || s.x < 20 || s.x > innerWidth - 20) {
+      // Gone when its pad is off the screen or behind the sheet; near the edge it slides in to stay whole.
+      const b = this.sheetBox;
+      if (!s || s.y < topLimit || s.x < 8 || s.x > innerWidth - 8 || (b && s.y > b.top && s.y - 44 < b.bottom && s.x > b.left - 40 && s.x < b.right + 40)) {
         if (l.style.display !== "none") l.style.display = "none";
         continue;
       }
       if (l.style.display) l.style.display = "";
-      const tf = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px) translate(-50%, -100%)`;
+      const tf = `translate(${Math.round(Math.min(innerWidth - 66, Math.max(66, s.x)))}px, ${Math.round(s.y)}px) translate(-50%, -100%)`;
       if (l.style.transform !== tf) l.style.transform = tf;
       const w = this.c.wells.find((x) => x.pad === id);
       const span = l.querySelector("span")!;

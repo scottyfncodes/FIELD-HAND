@@ -201,8 +201,8 @@ export class GammaStrip {
     const top = md - span * 0.85;
     const y = (m: number) => ((m - top) / span) * ch;
     const x = (g: number) => (Math.min(160, Math.max(0, g)) / 160) * (cw - 8) + 4;
-    // Grid.
-    c.strokeStyle = "rgba(234,223,198,0.12)";
+    // Chart paper, printed in green.
+    c.strokeStyle = "rgba(66,112,92,0.3)";
     c.lineWidth = 1;
     for (let g = 40; g < 160; g += 40) {
       c.beginPath();
@@ -218,7 +218,7 @@ export class GammaStrip {
     }
     // Pay cutoff.
     c.setLineDash([3, 3]);
-    c.strokeStyle = "rgba(226,176,74,0.6)";
+    c.strokeStyle = "rgba(160,48,35,0.75)";
     c.beginPath();
     c.moveTo(x(payCut), 0);
     c.lineTo(x(payCut), ch);
@@ -234,13 +234,13 @@ export class GammaStrip {
     c.lineTo(x(0), y(log[log.length - 1]?.md ?? md));
     c.closePath();
     const grd = c.createLinearGradient(0, 0, cw, 0);
-    grd.addColorStop(0, "rgba(255,198,90,0.75)");
-    grd.addColorStop(x(payCut) / cw, "rgba(255,198,90,0.55)");
-    grd.addColorStop(Math.min(1, x(payCut) / cw + 0.05), "rgba(120,110,100,0.35)");
-    grd.addColorStop(1, "rgba(90,80,72,0.35)");
+    grd.addColorStop(0, "rgba(214,138,20,0.95)");
+    grd.addColorStop(x(payCut) / cw, "rgba(232,168,56,0.85)");
+    grd.addColorStop(Math.min(1, x(payCut) / cw + 0.05), "rgba(110,96,80,0.4)");
+    grd.addColorStop(1, "rgba(110,96,80,0.4)");
     c.fillStyle = grd;
     c.fill();
-    c.strokeStyle = "#f3e9d6";
+    c.strokeStyle = "#2b1d13";
     c.lineWidth = 1.4;
     c.beginPath();
     for (let k = i; k < log.length; k++) {
@@ -250,7 +250,7 @@ export class GammaStrip {
     }
     c.stroke();
     // Bit depth.
-    c.strokeStyle = "rgba(255,226,160,0.9)";
+    c.strokeStyle = "rgba(160,48,35,0.95)";
     c.beginPath();
     c.moveTo(0, y(md));
     c.lineTo(cw, y(md));

@@ -9,13 +9,18 @@ import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { OFFSETS, PADS, LEASE_HALF_FT, SETBACK_FT, faultSide, ground, prognosedQuality, prognosedThickness, type Knowledge } from "../sim/geology";
 import { PLAN_RADIUS, type Drill, type Plan } from "../sim/drill";
-import { BLOCK_BOTTOM, buildTerrain, plaque, type Terrain } from "./terrain";
-import { clouds, fence, hawk, herd, plugMarker, powerLine, scatterVegetation, stakes, windmill, type Clouds, type Herd, type Scatter, type Windmill } from "./props";
+import { BLOCK_BOTTOM, LAND_GLSL, buildTable, buildTerrain, mapTitle, plaque, type Terrain } from "./terrain";
+import { fence, hawk, herd, plugMarker, powerLine, scatterVegetation, stakes, windmill, type Herd, type Scatter, type Windmill } from "./props";
 import { Battery, Pumpjack, Rig } from "./machines";
 import { BATTERY_AT, BATTERY_ROUTE, COUNTY_Z, GATE_X, PAD_ROUTES, Road, densify, type Route } from "./roads";
 import { Dust, Traffic } from "./traffic";
 import { Cutaway } from "./cutaway";
-import { FLAT, FLAT_METAL, clamp01, easeInOut, easeOutBack, Baker } from "./kit";
+import { FLAT, FLAT_METAL, LAMPS, POINT_SCALE, TIME, clamp01, easeInOut, easeOutBack, setLamps, Baker } from "./kit";
+import { Light, Sky, type MoodName } from "./sky";
+import { NOISE } from "./noise";
+import { Governor } from "./governor";
+import { ROCK, warmRock } from "./rock";
+import { Flame } from "./fire";
 import { BLOCK, FT, LEASE, PALETTE, toWorldX, toWorldZ } from "./coords";
 
 export interface PadView {
@@ -41,7 +46,8 @@ interface Tween {
   done?: () => void;
 }
 
-const SUN_DIR = new THREE.Vector3(-0.78, 0.42, 0.46).normalize();
+/** The view the lease is first shown from, looking up from the south-south-east. */
+const HOME_DIR = new THREE.Vector3(40, 80, 124).normalize();
 
 export class World {
   readonly renderer: THREE.WebGLRenderer;
@@ -53,13 +59,28 @@ export class World {
   readonly mobile: boolean;
   readonly cutPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6);
   private sun: THREE.DirectionalLight;
+  private hemi: THREE.HemisphereLight;
+  /** One lamp for the whole lease: on the rig at night, or on a well's flare. */
+  private lamp = new THREE.PointLight(0xffbe78, 0, 17, 1.7);
+  private light = new Light("sunset");
+  private sky = new Sky();
+  /** The table the diorama stands on: hidden while the camera is down in the rock. */
+  private table = new THREE.Group();
+  private stage: { group: THREE.Group; jack: Pumpjack; rig: Rig } | null = null;
+  /** Set on leaving the title: the next flight starts from the usual side of the lease. */
+  private fromTitle = false;
+  private test: { flame: Flame; k: number; want: number } | null = null;
+  private smokeT = 0;
+  private shadowR = 0;
+  private shadowAt = new THREE.Vector3(1e9, 0, 0);
+  private frameN = 0;
+  private governor: Governor;
   private overlayU: { value: THREE.Texture };
   private overlayK = { value: 0 };
   private rippleR = { value: -1 };
   private veg: Scatter;
   private windmill: Windmill;
   private herd: Herd;
-  private clouds: Clouds;
   private hawk: ReturnType<typeof hawk>;
   private traffic: Traffic;
   private dust: Dust;
@@ -87,21 +108,24 @@ export class World {
   /** True while the camera looks only at rock: the surface (and its shadows) cannot be seen. */
   private underground = false;
   /** The same for the surface views: the top bar and the bottom sheet. */
-  frame = { top: 0, bottom: 0 };
+  frame = { top: 0, bottom: 0, left: 0 };
   private offsetY = 0;
+  private offsetX = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.mobile = matchMedia("(pointer: coarse)").matches || Math.min(innerWidth, innerHeight) < 600;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.mobile ? 1.6 : 2));
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
+    const sharp = Math.min(devicePixelRatio, this.mobile ? 1.6 : 2);
+    this.governor = new Governor([sharp, sharp * 0.8, sharp * 0.64].map((r) => Math.max(Math.min(1, sharp), r)).filter((r, i, all) => all.indexOf(r) === i));
+    this.renderer.setPixelRatio(sharp);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.localClippingEnabled = true;
-    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.setClearColor(0x2a1d16, 1);
 
-    this.camera = new THREE.PerspectiveCamera(32, 1, 0.1, 600);
+    this.camera = new THREE.PerspectiveCamera(32, 1, 0.3, 1100);
     this.camera.position.set(40, 80, 126);
     if (innerWidth < innerHeight) this.camera.position.multiplyScalar(2);
     this.controls = new OrbitControls(this.camera, canvas);
@@ -117,19 +141,19 @@ export class World {
     this.controls.zoomSpeed = 0.9;
     this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
-    // Light: low West Texas sun, warm, long shadows; a sky-and-dirt fill.
+    // Light: a sun (or moon) and a sky-and-dirt fill, set every frame from the mood.
     this.scene.fog = new THREE.Fog(0xe9c9a2, 150, 360);
-    const hemi = new THREE.HemisphereLight(0xbfd6ee, 0x7d6450, 1.25);
-    this.sun = new THREE.DirectionalLight(0xffdcae, 2.7);
-    this.sun.position.copy(SUN_DIR).multiplyScalar(110);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0xffffff, 1);
+    this.sun = new THREE.DirectionalLight(0xffffff, 1);
     this.sun.castShadow = true;
     const sm = this.mobile ? 1536 : 2048;
     this.sun.shadow.mapSize.set(sm, sm);
     const sc = this.sun.shadow.camera;
-    sc.left = -66; sc.right = 66; sc.top = 56; sc.bottom = -56; sc.near = 20; sc.far = 240;
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.05;
-    this.scene.add(hemi, this.sun, this.sun.target);
+    sc.near = 10;
+    sc.far = 260;
+    this.sun.shadow.bias = -0.0005;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.lamp, this.sky.mesh);
 
     this.terrain = buildTerrain();
     this.scene.add(this.terrain.group);
@@ -155,12 +179,12 @@ export class World {
     this.scene.add(this.windmill.group);
     this.herd = herd(this.terrain, -13, 32, 6);
     this.scene.add(this.herd.group);
-    this.clouds = clouds(this.mobile ? 3 : 4);
-    this.scene.add(this.clouds.group);
     this.hawk = hawk(-38, -36, 14);
     this.scene.add(this.hawk.group);
     for (const o of OFFSETS) this.scene.add(plugMarker(this.terrain, toWorldX(o.x), toWorldZ(o.y)));
     this.scene.add(plaque(["CAPROCK DRAW UNIT", "ECTOR COUNTY, TEXAS  ·  WOLFCAMP TREND  ·  1988"]));
+    this.table.add(buildTable(), mapTitle());
+    this.scene.add(this.table);
     this.labelTex = stencilLabel("BLACK GOLD PETROLEUM CO.");
 
     for (const p of PADS) {
@@ -173,7 +197,7 @@ export class World {
       this.pads.set(p.id, { id: p.id, x, z, y, stakes: st, pick });
     }
 
-    const ringGeo = new THREE.RingGeometry(3.1, 3.45, 48);
+    const ringGeo = new THREE.RingGeometry(3.34, 3.45, 64);
     ringGeo.rotateX(-Math.PI / 2);
     this.ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffe3a6, transparent: true, opacity: 0.85, depthWrite: false }));
     this.ring.visible = false;
@@ -191,8 +215,181 @@ export class World {
     this.traffic = new Traffic(this.terrain, this.dust);
     this.scene.add(this.traffic.group);
 
+    this.reflectSky();
     this.adopt(this.scene);
     this.resize();
+    this.applyLight();
+    // Compiled behind the title, so the ground opens without a hitch.
+    this.renderer.compile(warmRock(), this.camera);
+  }
+
+  // ── Light
+
+  /** Ease to another hour of the day. */
+  setMood(name: MoodName, seconds?: number): void {
+    this.light.to(name, seconds);
+  }
+
+  /** A small picture of the sky for bright metal and water to reflect: drawn once, at start. */
+  private reflectSky(): void {
+    const day = new Light("afternoon"), sky = new Sky(), s = new THREE.Scene();
+    sky.set(day.now, 0, 0);
+    s.add(sky.mesh);
+    const gen = new THREE.PMREMGenerator(this.renderer);
+    const env = gen.fromScene(s, 0.02, 0.1, 10).texture;
+    gen.dispose();
+    FLAT_METAL.envMap = env;
+    this.scene.traverse((o) => {
+      if (o.name === "pond" || o.name === "plaque" || o.name === "plinth") o.traverse((c) => { const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m) m.envMap = env; });
+    });
+  }
+
+  private applyLight(): void {
+    const m = this.light.now;
+    this.sun.color.copy(m.sun);
+    this.sun.intensity = m.sunI;
+    this.hemi.color.copy(m.skyFill);
+    this.hemi.groundColor.copy(m.groundFill);
+    this.hemi.intensity = m.fillI * 1.35;
+    (this.scene.fog as THREE.Fog).color.copy(m.haze);
+    this.scene.environmentIntensity = 1;
+    const lum = m.mid.r * 0.3 + m.mid.g * 0.5 + m.mid.b * 0.2;
+    setLamps(m.lamps, 0.15 + Math.min(1, lum * 2));
+    this.dust.light(m.sun, m.sunI, m.skyFill, m.fillI);
+    ROCK.uDay.value.copy(m.sun).multiplyScalar(m.sunI * 0.2).add(this.dayFill.copy(m.skyFill).multiplyScalar(m.fillI * 0.3));
+  }
+  private dayFill = new THREE.Color();
+
+  /**
+   * The shadow map covers what the camera is looking at and no more, so a rig up close gets the same
+   * texels the whole lease gets from afar. It moves in whole texels, and (on phones) redraws every
+   * second frame: the shadows of slow iron don't need more.
+   */
+  private fitShadow(): void {
+    const focus = this.controls.target, dist = this.camera.position.distanceTo(focus);
+    const wide = Math.max(1, this.camera.aspect * 0.9);
+    const want = Math.min(76, Math.max(11, dist * Math.tan((this.camera.fov * Math.PI) / 360) * 1.75 * wide));
+    const r = Math.exp(Math.ceil(Math.log(want) * 5) / 5);
+    const step = (r * 2) / this.sun.shadow.mapSize.x * 8;
+    const c = this.scratch.set(r > 60 ? 0 : focus.x, 0, r > 60 ? 0 : focus.z);
+    c.set(Math.round(c.x / step) * step, 0, Math.round(c.z / step) * step);
+    const moved = r !== this.shadowR || c.distanceToSquared(this.shadowAt) > 1e-6;
+    if (moved) {
+      this.shadowR = r;
+      this.shadowAt.copy(c);
+      const sc = this.sun.shadow.camera;
+      sc.left = sc.bottom = -r;
+      sc.right = sc.top = r;
+      sc.updateProjectionMatrix();
+            this.sun.target.position.copy(c);
+    }
+    // The lower the sun, the further a texel of shadow smears along the ground.
+    this.sun.shadow.normalBias = (0.01 + (this.shadowR / this.sun.shadow.mapSize.x) * 1.9) * Math.min(4, 0.55 / Math.max(0.08, this.light.now.dir.y));
+    this.sun.position.copy(this.shadowAt).addScaledVector(this.light.now.dir, 125);
+    this.frameN++;
+    if (!this.underground && (moved || !this.mobile || this.frameN % 2 === 0)) this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  // ── The title: a neighbour's lease at sundown
+
+  showTitle(): void {
+    const g = new THREE.Group();
+    const jack = new Pumpjack(0.6, 0.8), rig = new Rig();
+    const at = (o: THREE.Object3D, x: number, z: number, ry: number, s: number) => {
+      o.position.set(x, this.terrain.heightAt(x, z), z);
+      o.rotation.y = ry;
+      o.scale.setScalar(s);
+      g.add(o);
+    };
+    at(jack.group, 2.6, -14.6, 0.98, 1.35);
+    at(rig.group, -14.6, -17.6, 0.7, 1.45);
+    rig.setRaise(1);
+    this.adopt(g);
+    this.scene.add(g);
+    this.stage = { group: g, jack, rig };
+    this.veg.hide([[2.6, -14.6], [2.61, -14.6]], 2.4);
+    this.veg.hide([[2.6, -14.6], [16, -8.6]], 1.6);
+    this.resize();
+    this.light = new Light("sunset");
+    this.flying = true;
+    this.controls.enabled = false;
+  }
+
+  /** Strike the title's set and hand the camera back, high over the lease. */
+  hideTitle(): void {
+    if (!this.stage) {
+      this.light = new Light("afternoon");
+      this.applyLight();
+      return;
+    }
+    this.scene.remove(this.stage.group);
+    this.stage = null;
+    this.veg.restore();
+    this.resize();
+    this.flying = false;
+    this.controls.enabled = true;
+    this.fromTitle = true;
+    this.controls.target.set(0, 0, 2);
+    this.camera.position.copy(HOME_DIR).multiplyScalar(this.fitDistance(50, 24) * 1.5).add(this.controls.target);
+    this.light = new Light("sunset");
+    this.setMood("afternoon", 4.5);
+  }
+
+  /** The title's camera: low in the brush, drifting, the sun going down behind the mesa. */
+  private titleCamera(): void {
+    const tall = this.camera.aspect < 0.8, t = this.time * 0.05;
+    const x = (tall ? 15.4 : 11.8) + Math.sin(t) * 0.5, z = (tall ? -9 : -8.6) + Math.cos(t * 0.8) * 0.5;
+    this.camera.position.set(x, this.terrain.heightAt(x, z) + 1 + 0.1 * Math.sin(t * 1.3), z);
+    // The jack stands right of centre, the rig left of it, and the horizon low: the sky is the title's.
+    const jack = this.stage!.jack.group.position;
+    const az = Math.atan2(jack.z - z, jack.x - x) - (tall ? 0.04 : 0.23), up = tall ? 0.18 : 0.14;
+    this.controls.target.set(x + Math.cos(az) * 10, this.camera.position.y + up * 10, z + Math.sin(az) * 10);
+    this.camera.lookAt(this.controls.target);
+  }
+
+  // ── A well on test
+
+  /** Flare a well's first gas beside the rig: `k` 0 puts it out. */
+  flareTest(id: string, k: number): void {
+    if (k > 0 && !this.test) {
+      const p = this.pads.get(id)!;
+      const flame = new Flame(3.6);
+      const x = p.x + 3.6, z = p.z + 2.6;
+      flame.mesh.position.set(x, this.terrain.heightAt(x, z) + 0.1, z);
+      flame.strength = 0;
+      this.scene.add(flame.mesh);
+      this.test = { flame, k: 0, want: k };
+    } else if (this.test) this.test.want = k;
+  }
+
+  private updateLamp(dt: number): void {
+    const t = this.test;
+    if (t) {
+      t.k += (t.want - t.k) * Math.min(1, dt * 1.8);
+      t.flame.strength = t.k;
+      t.flame.update(dt);
+      if (t.want === 0 && t.k < 0.02) {
+        this.scene.remove(t.flame.mesh);
+        t.flame.mesh.geometry.dispose();
+        (t.flame.mesh.material as THREE.Material).dispose();
+        this.test = null;
+      }
+    }
+    // The one real lamp goes to whatever is burning brightest: a flare, else the working rig, else the battery.
+    const rig = this.stage?.rig.group ?? [...this.pads.values()].find((p) => p.rig)?.rig?.group;
+    if (this.test) {
+      this.lamp.position.copy(this.test.flame.mesh.position).setY(this.test.flame.mesh.position.y + 1.6);
+      this.lamp.color.setHex(0xff8a3a);
+      this.lamp.intensity = this.test.k * 60 * (0.85 + 0.15 * Math.sin(this.time * 17) * Math.sin(this.time * 7.3));
+    } else if (rig) {
+      this.lamp.position.copy(rig.position).setY(rig.position.y + 3.1);
+      this.lamp.color.setHex(0xffc685);
+      this.lamp.intensity = LAMPS.value * 42;
+    } else if (this.battery) {
+      this.lamp.position.copy(Battery.FLARE).multiplyScalar(this.battery.group.scale.x).add(this.battery.group.position).setY(this.battery.group.position.y + 2.6);
+      this.lamp.color.setHex(0xff9a4a);
+      this.lamp.intensity = (2 + LAMPS.value * 14) * (0.85 + 0.15 * Math.sin(this.time * 13));
+    } else this.lamp.intensity = 0;
   }
 
   // ── Setup helpers
@@ -242,27 +439,31 @@ export class World {
 
   private installOverlay(): void {
     const mesh = this.terrain.group.getObjectByName("terrain") as THREE.Mesh;
-    const mat = mesh.material as THREE.MeshStandardMaterial;
+    const mat = mesh.material as THREE.MeshLambertMaterial;
     const tex = this.overlayU;
     const k = this.overlayK, ripple = this.rippleR;
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uOverlay = tex;
       sh.uniforms.uOverlayK = k;
       sh.uniforms.uRipple = ripple;
+      sh.uniforms.uNoise = NOISE;
+      sh.uniforms.uTime = TIME;
       sh.vertexShader = sh.vertexShader
-        .replace("#include <common>", "#include <common>\nvarying vec2 vWorldXZ;")
-        .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;");
+        .replace("#include <common>", `#include <common>${LAND_GLSL.vertex}`)
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWorld = position; vMat = aMat; vTone = aTone;");
       sh.fragmentShader = sh.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying vec2 vWorldXZ;\nuniform sampler2D uOverlay;\nuniform float uOverlayK;\nuniform float uRipple;")
+        .replace("#include <common>", `#include <common>${LAND_GLSL.fragment}\nuniform sampler2D uOverlay;\nuniform float uOverlayK;\nuniform float uRipple;`)
+        .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nnormal = bumpNormal(-vViewPosition, normal, gH, 1.6);")
         .replace(
           "#include <color_fragment>",
-          `#include <color_fragment>
-          vec2 ouv = vec2(vWorldXZ.x / ${(LEASE * 2).toFixed(1)} + 0.5, 0.5 - vWorldXZ.y / ${(LEASE * 2).toFixed(1)});
+          `diffuseColor.rgb = land();
+          vec2 ouv = vec2(vWorld.x / ${(LEASE * 2).toFixed(1)} + 0.5, 0.5 - vWorld.z / ${(LEASE * 2).toFixed(1)});
           vec4 ov = texture2D(uOverlay, ouv);
-          diffuseColor.rgb = mix(diffuseColor.rgb, ov.rgb, ov.a * uOverlayK);
+          // Printed on the land, not floated over it: the ground's grain shows through the ink.
+          diffuseColor.rgb = mix(diffuseColor.rgb, ov.rgb * (0.62 + 0.9 * dot(diffuseColor.rgb, vec3(0.4))), ov.a * uOverlayK);
           if (uRipple > 0.0) {
-            float rd = length(vWorldXZ) - uRipple;
-            diffuseColor.rgb += vec3(1.0, 0.85, 0.55) * 0.55 * exp(-rd * rd * 0.6) * step(abs(vWorldXZ.x), ${LEASE.toFixed(1)}) * step(abs(vWorldXZ.y), ${LEASE.toFixed(1)});
+            float rd = length(vWorld.xz) - uRipple;
+            diffuseColor.rgb += vec3(1.0, 0.85, 0.55) * (0.75 * exp(-rd * rd * 1.4) + 0.3 * exp(-pow(rd + 2.6, 2.0) * 2.0) + 0.16 * exp(-pow(rd + 5.0, 2.0) * 2.0)) * step(abs(vWorld.x), ${LEASE.toFixed(1)}) * step(abs(vWorld.z), ${LEASE.toFixed(1)});
           }`,
         );
     };
@@ -401,7 +602,8 @@ export class World {
     const H = this.viewH;
     const open = Math.max(0.3, (H - this.frame.top - this.frame.bottom) / H);
     const tanV = Math.tan(((this.camera.fov * Math.PI) / 180) / 2);
-    return Math.max(w / (tanV * this.camera.aspect), h / (tanV * open));
+    const wide = Math.max(0.4, (this.viewW - this.frame.left) / this.viewW);
+    return Math.max(w / (tanV * this.camera.aspect * wide), h / (tanV * open));
   }
 
   /** Fly to look at a point, fitting a region `w` × `h` units around it. */
@@ -409,13 +611,15 @@ export class World {
     const y = this.terrain.heightAt(x, z);
     const target = new THREE.Vector3(x, y, z);
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+    if (this.fromTitle) dir.copy(HOME_DIR);
+    this.fromTitle = false;
     if (dir.y < 0.45) dir.y = 0.55;
     dir.normalize();
     this.flyTo(target, target.clone().add(dir.multiplyScalar(this.fitDistance(w, h))), dur);
   }
 
   overview(dur = 1.6): void {
-    const dir = new THREE.Vector3(40, 80, 124).normalize();
+    const dir = HOME_DIR.clone();
     this.flyTo(new THREE.Vector3(0, 0, 2), dir.multiplyScalar(this.fitDistance(50, 24)).add(new THREE.Vector3(0, 0, 2)), dur);
   }
 
@@ -447,9 +651,22 @@ export class World {
     p.road = road;
     this.veg.clear(road.points, 0.8);
     this.veg.clear([[p.x - 3, p.z - 3], [p.x + 3, p.z + 3], [p.x - 3, p.z + 3], [p.x + 3, p.z - 3]], 3.2);
-    // The pad: a pale caliche square.
-    const padGeo = new THREE.BoxGeometry(5.4, 0.12, 5.4);
-    const pad = new THREE.Mesh(padGeo, new THREE.MeshStandardMaterial({ color: 0xcdb892, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }));
+    // The pad: packed caliche, graded square, tracked up, spilling a little at the edges.
+    const padGeo = new THREE.BoxGeometry(6.6, 0.12, 6.6);
+    const padMat = new THREE.MeshStandardMaterial({ color: 0xe6d2a6, roughness: 1, transparent: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    padMat.onBeforeCompile = (sh) => {
+      sh.uniforms.uNoise = NOISE;
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vPd;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvPd = position.xz;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vPd;\nuniform sampler2D uNoise;").replace("#include <color_fragment>", `
+        vec4 n1 = texture2D(uNoise, vPd * 0.11), n2 = texture2D(uNoise, vPd * 0.7);
+        vec2 q = abs(vPd) - 2.35;
+        float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) + (n1.r - 0.5) * 0.9 + (n2.g - 0.5) * 0.3;
+        diffuseColor.a = 1.0 - smoothstep(0.12, 0.5, edge);
+        float track = smoothstep(0.05, 0.0, abs(texture2D(uNoise, vec2(vPd.x * 0.02 + 0.3, vPd.y * 0.05)).r - 0.5));
+        float oil = smoothstep(0.62, 0.72, n1.r + (n2.r - 0.5) * 0.2) * smoothstep(2.0, 0.3, length(vPd));
+        diffuseColor.rgb *= (0.80 + 0.34 * n2.g) * (1.0 - 0.14 * track) * (1.0 - 0.45 * oil);`);
+    };
+    const pad = new THREE.Mesh(padGeo, padMat);
     pad.position.set(p.x, p.y - 0.02, p.z);
     pad.receiveShadow = true;
     this.adopt(pad);
@@ -483,6 +700,7 @@ export class World {
   rigUp(id: string, done: () => void): void {
     const p = this.pads.get(id)!;
     p.stakes.visible = false;
+    this.setMood("sunset", 9);
     const approach: Route = [[-52, COUNTY_Z], [GATE_X - 1, COUNTY_Z], ...PAD_ROUTES[id]!.slice(0)];
     const route: Route = [...approach, [p.x, p.z]];
     let arrived = 0;
@@ -694,6 +912,8 @@ export class World {
         this.cutPlane.copy(cut.plane);
       }, () => {
         this.sectionView.init = false;
+        // Rigs drill round the clock: by the time she's making hole it is dark, and the derrick is lit.
+        this.setMood("night", 6);
         done();
       });
     });
@@ -703,6 +923,7 @@ export class World {
   closeSection(done: () => void): void {
     const cut = this.cutaway;
     if (!cut) return done();
+    this.setMood("dawn", 0.5);
     this.tween(1.0, (f) => {
       cut.updatePlane(70 * easeInOut(f));
       this.cutPlane.copy(cut.plane);
@@ -766,14 +987,11 @@ export class World {
     // Deep in the section the whole view is below the diorama's base: the sun's shadow map can't be
     // seen, so stop redrawing it (it is drawn fresh the moment the view comes back up).
     this.setUnderground(!surface && sv.target.y + sv.viewH * 0.75 < BLOCK_BOTTOM - 1);
-    this.dust.setScale(this.viewH * 0.9);
   }
 
   private setUnderground(u: boolean): void {
     if (u === this.underground) return;
     this.underground = u;
-    this.renderer.shadowMap.autoUpdate = !u;
-    if (!u) this.renderer.shadowMap.needsUpdate = true;
   }
 
   setShake(s: number): void {
@@ -807,6 +1025,14 @@ export class World {
     this.tweens.push({ t: 0, dur, step, ...(done ? { done } : {}) });
   }
 
+  /** The real time since the last frame, for keeping the frame rate up. */
+  pace(ms: number): void {
+    const r = this.governor.frame(ms);
+    if (r === null) return;
+    this.renderer.setPixelRatio(r);
+    this.resize();
+  }
+
   resize(): void {
     const c = this.renderer.domElement;
     const w = c.clientWidth || innerWidth, h = c.clientHeight || innerHeight;
@@ -815,10 +1041,10 @@ export class World {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // Keep the whole lease in frame on a tall phone.
-    this.camera.fov = w / h < 0.8 ? 44 : 32;
+    this.camera.fov = this.stage || w / h < 0.8 ? 44 : 32;
     this.camera.updateProjectionMatrix();
     for (const m of this.lineMats) m.resolution.set(w, h);
-    this.dust.setScale(h * 0.9);
+    POINT_SCALE.value = h * 0.9 * this.renderer.getPixelRatio();
   }
 
   update(dt: number, opts: { rotary?: number; block?: number; shake?: number; padId?: string } = {}): void {
@@ -832,10 +1058,15 @@ export class World {
         tw.done?.();
       }
     }
-    if (!this.flying && !this.cutaway) this.controls.update();
+    TIME.value = this.time;
+    if (this.stage) {
+      this.stage.jack.update(dt);
+      this.stage.rig.update(dt, 0.4, 0);
+      this.stage.rig.setBlock(0.5 + 0.5 * Math.sin(this.time * 0.11));
+      this.titleCamera();
+    } else if (!this.flying && !this.cutaway) this.controls.update();
     this.windmill.update(dt);
     this.herd.update(dt, this.time);
-    this.clouds.update(dt);
     this.hawk.update(this.time);
     this.traffic.update(dt);
     this.dust.update(dt);
@@ -848,26 +1079,46 @@ export class World {
         p.rig.update(dt, active ? opts.rotary ?? 0 : 0, active ? opts.shake ?? 0 : 0);
       }
     }
+    this.exhaust(dt, opts.padId);
+    this.updateLamp(dt);
+    if (this.light.update(dt)) this.applyLight();
     if (this.ring.visible) {
       const s = 1 + 0.04 * Math.sin(this.time * 3);
       this.ring.scale.set(s, 1, s);
       (this.ring.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.3 * Math.sin(this.time * 3);
     }
     for (const m of this.lineMats) if (m.dashed) m.dashOffset = -this.time * 1.2;
-    // Shift the picture up past the bottom sheet (the section frames itself instead).
+    // Shift the picture clear of the sheet, up or across (the section frames itself instead).
+    const across = this.cutaway || this.stage ? 0 : -this.frame.left / 2;
+    this.offsetX += (across - this.offsetX) * Math.min(1, dt * 4);
     const want = this.cutaway ? 0 : (this.frame.bottom - this.frame.top) / 2;
     this.offsetY += (want - this.offsetY) * Math.min(1, dt * 4);
     const w = this.viewW, h = this.viewH;
-    if (Math.abs(this.offsetY) > 0.5) this.camera.setViewOffset(w, h, 0, this.offsetY, w, h);
+    if (Math.abs(this.offsetY) + Math.abs(this.offsetX) > 0.5) this.camera.setViewOffset(w, h, this.offsetX, this.offsetY, w, h);
     else this.camera.clearViewOffset();
     // Haze scales with the view so a far phone camera doesn't drown the lease.
     const dist = this.camera.position.distanceTo(this.controls.target);
     const fog = this.scene.fog as THREE.Fog;
     fog.near = dist * 1.3;
     fog.far = dist * 3.6;
-    // Keep the shadow frustum on the lease.
-    this.sun.target.position.set(0, 0, 0);
+    const deep = this.cutaway ? clamp01((-this.controls.target.y - 9) / 8) : 0;
+    this.sky.set(this.light.now, this.time, deep);
+    this.table.visible = !this.underground;
+    this.fitShadow();
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** The rig's engines, working: a breath of smoke from each stack. */
+  private exhaust(dt: number, working?: string): void {
+    this.smokeT += dt;
+    if (this.smokeT < 0.16 || this.underground) return;
+    this.smokeT = 0;
+    const rig = this.stage?.rig ?? (working ? this.pads.get(working)?.rig : undefined);
+    if (!rig) return;
+    for (const [x, y, z] of Rig.STACKS) {
+      const v = rig.group.localToWorld(this.scratch.set(x, y, z));
+      this.dust.emit(v.x, v.y, v.z, 0.9, 0.3, 1);
+    }
   }
 
   /** Set the clip plane directly (exposed for the section transition). */

@@ -87,19 +87,21 @@ npm run audit      # whole campaigns for five player profiles, well by well, int
 
 ### Rendering and performance
 
-- three.js with no framework. Terrain is flat-shaded and vertex-coloured, and each vegetation type is one instanced draw call.
-- One shadow-casting sun. Clouds are invisible and cast only shadows. The sky is a CSS gradient behind a transparent canvas.
+- three.js with no framework. The land, the map table and the rock are shaded procedurally from one 256² noise texture (`noise.ts`), so there are no image assets to load; each vegetation type is one instanced draw call.
+- The hour follows the work (`sky.ts`): sunset on the title, afternoon on the lease, night while drilling, dawn when the well is down.
+- `governor.ts` trades resolution for frame rate on slow devices, and shadows redraw every second frame on phones.
+- One shadow-casting sun (or moon), its shadow map fitted to what the camera is looking at, and one lamp that goes to whatever burns brightest. Clouds are only their shadows, drawn in the land's shader; the sky is a shader on a dome.
 - Pixel ratio is capped at 1.6 on phones and 2 on desktop. The shadow map is 1536 on phones.
-- The cutaway is resolution-independent: lithology patterns are drawn in a shader and the lines are screen-space `Line2`.
-- While the camera is deep in the section, the surface can't be seen, so the shadow map stops redrawing. The lateral then renders about 41 draw calls and 103k triangles, against 69 and 164k with shadows.
+- The cutaway is resolution-independent: each formation is its own stone, drawn in a shader (`rock.ts`) and lit by a lamp at the bit, and the lines are screen-space `Line2`.
+- While the camera is deep in the section, the surface can't be seen, so the shadow map stops redrawing.
 - The HUD never forces a layout mid-frame:
   - text is written only when it changes;
   - element sizes and the canvas size are cached on resize;
   - gauge bars move by `transform`;
   - the gamma and plan-view canvases redraw only when the bit moves visibly.
-- Measured with the iPhone 13 profile (Chromium, CPU-side counters):
+- Measured with the iPhone 13 profile (Chromium on a shared CPU, median of 24 frames; compare the scenes, not the clock):
 
-  | Scene | JS per frame | Style recalcs per frame |
+  | Scene | JS per frame | Draw calls (without and with the shadow pass) |
   |---|---|---|
-  | Explore | 0.75 ms | 1.0 |
-  | Drilling | 2.2–2.5 ms | — |
+  | Explore | 1.9 ms | 39 / 65 |
+  | Drilling | 6.0 ms | 93 / 142 |

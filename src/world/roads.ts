@@ -1,6 +1,7 @@
 /** Lease roads: caliche ribbons draped on the land, grown along their length when built. */
 import * as THREE from "three";
 import type { Terrain } from "./terrain";
+import { NOISE } from "./noise";
 
 export type Route = [number, number][];
 
@@ -52,7 +53,7 @@ export class Road {
 
   constructor(t: Terrain, route: Route, width: number, color: number, lift = 0.05, paved = false) {
     this.points = densify(route);
-    const pos: number[] = [], col: number[] = [];
+    const pos: number[] = [], col: number[] = [], across: number[] = [];
     const c = new THREE.Color();
     const n = this.points.length;
     const edge = (i: number, side: number) => {
@@ -71,26 +72,38 @@ export class Road {
       const v = paved ? 1 : 0.94 + 0.12 * Math.sin(i * 1.31) * Math.cos(i * 0.47);
       c.setHex(color).multiplyScalar(v);
       for (let k = 0; k < 6; k++) col.push(c.r, c.g, c.b);
+      across.push(-1, i, 1, i, -1, i + 1, -1, i + 1, 1, i, 1, i + 1);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute("aAcross", new THREE.Float32BufferAttribute(across, 2));
     g.computeVertexNormals();
     this.triCount = pos.length / 3;
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    // Ragged shoulders that feather into the land, two worn wheel tracks and a crown of loose gravel
+    // (or, on the county road, tar with patched seams and a broken yellow line).
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uNoise = NOISE;
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aAcross;\nvarying vec2 vAc;\nvarying vec2 vRd;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAc = aAcross;\nvRd = position.xz;");
+      sh.fragmentShader = sh.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vAc;\nvarying vec2 vRd;\nuniform sampler2D uNoise;")
+        .replace("#include <color_fragment>", `#include <color_fragment>
+          vec4 n1 = texture2D(uNoise, vRd * 0.17), n2 = texture2D(uNoise, vRd * 0.9);
+          float ax = abs(vAc.x);
+          float shoulder = ax + (n1.r - 0.5) * ${paved ? "0.25" : "0.7"} + (n2.g - 0.5) * 0.3;
+          diffuseColor.a = 1.0 - smoothstep(${paved ? "0.86, 0.98" : "0.62, 0.95"}, shoulder);
+          diffuseColor.rgb *= 0.82 + 0.36 * n2.g;
+          ${paved
+            ? `diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.50, 0.37, 0.24), smoothstep(0.66, 0.9, shoulder) * 0.7);
+               diffuseColor.rgb *= 1.0 - 0.35 * smoothstep(0.62, 0.66, n1.r);
+               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.53, 0.12), smoothstep(0.055, 0.035, ax) * step(fract(vAc.y * 0.18), 0.55) * (0.5 + 0.5 * n2.g));`
+            : `float rut = smoothstep(0.20, 0.06, abs(ax - 0.36));
+               diffuseColor.rgb *= mix(1.0, 0.80, rut) * mix(0.90, 1.0, smoothstep(0.0, 0.2, ax));`}`);
+    };
+    mat.customProgramCacheKey = () => (paved ? "tar" : "caliche");
     this.mesh = new THREE.Mesh(g, mat);
     this.mesh.receiveShadow = true;
-    if (paved) {
-      // Centre stripe.
-      const stripe: number[] = [];
-      for (let i = 0; i < n - 1; i += 3) {
-        const [x0, z0] = this.points[i]!, [x1, z1] = this.points[Math.min(n - 1, i + 1)]!;
-        stripe.push(x0, t.heightAt(x0, z0) + lift + 0.01, z0, x1, t.heightAt(x1, z1) + lift + 0.01, z1);
-      }
-      const sg = new THREE.BufferGeometry();
-      sg.setAttribute("position", new THREE.Float32BufferAttribute(stripe, 3));
-      this.mesh.add(new THREE.LineSegments(sg, new THREE.LineBasicMaterial({ color: 0xd9b445 })));
-    }
   }
 
   /** 0..1 of the road laid. */
@@ -100,6 +113,6 @@ export class Road {
   }
 
   static caliche(t: Terrain, route: Route): Road {
-    return new Road(t, route, 0.62, 0xd9c7a2, 0.05);
+    return new Road(t, route, 0.92, 0xe8d3a6, 0.05);
   }
 }
